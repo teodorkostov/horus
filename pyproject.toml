@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=80", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "horus-secrets"
+version = "0.1.0"
+description = "Manage encrypted project files and secrets safely"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Horus contributors" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+]
+dependencies = [
+  "click>=8.5.1,<9",
+  "ruamel.yaml>=0.19.1,<0.20",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=9.2.0,<10",
+  "pytest-cov>=7.0.0,<8",
+  "ruff>=0.17.8,<0.18",
+  "mypy>=2.5.0,<3",
+]
+
+[project.scripts]
+horus = "horus.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 160
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
