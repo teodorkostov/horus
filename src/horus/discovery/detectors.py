@@ -49,7 +49,7 @@ def detect_encryption(path: Path, content: bytes | None = None) -> EncryptionInf
         providers.append("age")
     if metadata.get("hc_vault"):
         providers.append("vault")
-    if metadata.get("kms") or metadata.get("gcp_kms") or metadata.get("azure_kv") or metadata.get("pgp"):
+    if any(metadata.get(key) for key in ("kms", "gcp_kms", "azure_kv", "pgp")):
         providers.append("other")
     provider = providers[0] if len(providers) == 1 else "multiple" if providers else "unknown"
 

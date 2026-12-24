@@ -40,3 +40,15 @@ def test_manifest_diff_reports_additions_removals_and_changes() -> None:
     assert [entry.path for entry in diff.added] == ["new.yaml"]
     assert [entry.path for entry in diff.removed] == []
     assert [pair[0].path for pair in diff.changed] == ["old.yaml"]
+
+
+def test_load_manifest_rejects_symlink(tmp_path):
+    from horus.errors import SecurityError
+    from horus.manifest import load_manifest
+
+    target = tmp_path / "target.yaml"
+    target.write_text("schema_version: 1\nproject:\n  id: x\nfiles: []\n")
+    link = tmp_path / "manifest.yaml"
+    link.symlink_to(target)
+    with pytest.raises(SecurityError):
+        load_manifest(link)

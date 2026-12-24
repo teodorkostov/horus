@@ -39,3 +39,10 @@ def test_workspace_restores_signal_handlers(tmp_path: Path) -> None:
         assert signal.getsignal(signal.SIGTERM) != before_term
     assert signal.getsignal(signal.SIGINT) == before_int
     assert signal.getsignal(signal.SIGTERM) == before_term
+
+
+def test_workspace_rejects_reentering_same_instance(tmp_path: Path) -> None:
+    workspace = TemporaryWorkspace(tmp_path, require_tmpfs=False)
+    with workspace:
+        with pytest.raises(SecurityError, match="already active"):
+            workspace.__enter__()

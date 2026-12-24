@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from ruamel.yaml import YAML
 
+from horus import __version__
 from horus.errors import SecurityError
 from horus.manifest import Manifest, dump_manifest
 from horus.operations.atomic import atomic_write
@@ -26,7 +27,7 @@ def initialize_project(root: Path) -> None:
         raise FileExistsError(f"Horus metadata already exists: {metadata_path}")
 
     metadata = {
-        "horus_version": "0.1.0",
+        "horus_version": __version__,
         "created_at": datetime.now(UTC).isoformat(),
         "manifest_schema_version": 1,
     }

@@ -6,7 +6,7 @@ from pathlib import Path
 from horus.errors import SecurityError
 from horus.operations.temporary import is_tmpfs
 
-REQUIRED_TOOLS = ("sops", "age", "ansible-vault")
+REQUIRED_TOOLS = ("sops", "age", "age-keygen", "ansible-vault")
 OPTIONAL_TOOLS = ("vault", "bao")
 
 

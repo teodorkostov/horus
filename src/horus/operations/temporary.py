@@ -40,6 +40,8 @@ class TemporaryWorkspace:
         self._previous_handlers: dict[int, object] = {}
 
     def __enter__(self) -> TemporaryWorkspace:
+        if self.path is not None:
+            raise SecurityError("Temporary workspace is already active")
         if not self.base_dir.is_dir():
             raise SecurityError(f"Secure temporary storage is unavailable: {self.base_dir}")
         if self.require_tmpfs and not is_tmpfs(self.base_dir):
@@ -99,4 +101,6 @@ class TemporaryWorkspace:
             try:
                 shutil.rmtree(path)
             except OSError as error:
-                raise SecurityError(f"Could not clean temporary workspace {path}: {error}") from error
+                raise SecurityError(
+                    f"Could not clean temporary workspace {path}: {error}"
+                ) from error

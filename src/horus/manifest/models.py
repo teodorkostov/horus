@@ -47,7 +47,9 @@ class EncryptionInfo:
         if not isinstance(tool, str) or tool not in SUPPORTED_TOOLS:
             raise ManifestError(f"Unsupported encryption tool: {tool!r}")
         recipients = value.get("recipients", [])
-        if not isinstance(recipients, list) or not all(isinstance(item, str) for item in recipients):
+        if not isinstance(recipients, list) or not all(
+            isinstance(item, str) for item in recipients
+        ):
             raise ManifestError("Encryption recipients must be a list of strings")
         return cls(
             tool=tool,
@@ -119,7 +121,11 @@ class Manifest:
         if type(version) is not int or version != SCHEMA_VERSION:
             raise ManifestError(f"Unsupported manifest schema version: {version!r}")
         project = value.get("project")
-        if not isinstance(project, dict) or not isinstance(project.get("id"), str) or not project["id"]:
+        if (
+            not isinstance(project, dict)
+            or not isinstance(project.get("id"), str)
+            or not project["id"]
+        ):
             raise ManifestError("Manifest requires project.id")
         files = value.get("files", [])
         if not isinstance(files, list):

@@ -24,3 +24,30 @@ def test_process_wrapper_does_not_use_shell() -> None:
 def test_process_wrapper_reports_missing_command() -> None:
     with pytest.raises(ProcessError, match="Could not execute"):
         run_command(["horus-command-that-does-not-exist"])
+
+
+def test_run_command_can_remove_inherited_environment(monkeypatch):
+    from horus.utils import processes
+
+    captured = {}
+
+    def fake_run(arguments, **kwargs):
+        captured.update(kwargs["env"])
+        return processes.subprocess.CompletedProcess(arguments, 0, b"", b"")
+
+    monkeypatch.setenv("HORUS_TEST_SECRET", "inherited")
+    monkeypatch.setattr(processes.subprocess, "run", fake_run)
+    processes.run_command(["true"], env={"HORUS_TEST_SECRET": None})
+    assert "HORUS_TEST_SECRET" not in captured
+
+
+def test_run_checked_command_reports_nonzero_exit(monkeypatch) -> None:
+    from horus.utils import processes
+
+    monkeypatch.setattr(
+        processes,
+        "run_command",
+        lambda *args, **kwargs: processes.ProcessResult(1, b"", b"bad password"),
+    )
+    with pytest.raises(ProcessError, match="bad password"):
+        processes.run_checked_command(["sops", "--decrypt", "file"])

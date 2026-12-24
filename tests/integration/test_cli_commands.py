@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from click.testing import CliRunner
+
+from horus import cli as cli_module
+from horus.cli import cli
+from horus.manifest import dump_manifest
+from horus.manifest.models import EncryptionInfo, FileEntry, Manifest
+
+
+def _project(root, entries=()):
+    (root / "secrets").mkdir()
+    (root / "secrets" / "manifest.yaml").write_text(dump_manifest(Manifest("project", tuple(entries))))
+
+
+def test_init_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_module, "initialize_project", lambda root: None)
+    result = CliRunner().invoke(cli, ["--root", str(tmp_path), "init"])
+    assert result.exit_code == 0
+    assert "Initialized Horus project" in result.output
+
+
+def test_files_cli(monkeypatch, tmp_path):
+    _project(tmp_path, [FileEntry("db.sops.yaml", EncryptionInfo("sops", "age"))])
+    result = CliRunner().invoke(cli, ["--root", str(tmp_path), "files"])
+    assert result.exit_code == 0
+    assert "db.sops.yaml" in result.output
+
+
+def test_doctor_cli(monkeypatch):
+    monkeypatch.setattr(cli_module, "inspect_environment", lambda: [("sops", True, "/usr/bin/sops")])
+    result = CliRunner().invoke(cli, ["doctor"])
+    assert result.exit_code == 0
+    assert "OK" in result.output
+
+
+def test_encrypt_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_module, "encrypt_and_register", lambda *args, **kwargs: None)
+    result = CliRunner().invoke(
+        cli,
+        ["--root", str(tmp_path), "encrypt", "plain.yaml", "--output", "secret.sops.yaml", "--recipient", "age1abc"],
+    )
+    assert result.exit_code == 0
+    assert "Encrypted and registered" in result.output
+
+
+def test_secret_set_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_module, "set_secret", lambda *args: None)
+    result = CliRunner().invoke(
+        cli,
+        ["--root", str(tmp_path), "secret", "set", "secret.sops.yaml", "--path", ".password"],
+        input="new\nnew\n",
+    )
+    assert result.exit_code == 0
+    assert "Updated secret.sops.yaml:.password" in result.output
+
+
+def test_identity_create_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_module, "age_create_identity", lambda *args: "age1abc")
+    result = CliRunner().invoke(cli, ["--root", str(tmp_path), "identity", "create", str(tmp_path.parent / "identity")])
+    assert result.exit_code == 0
+    assert "age1abc" in result.output
+
+
+def test_identity_add_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_module, "add_identity", lambda *args: "age1new")
+    result = CliRunner().invoke(
+        cli, ["--root", str(tmp_path), "identity", "add", "secret.sops.yaml", str(tmp_path / "new.age")]
+    )
+    assert result.exit_code == 0
+    assert "Added age identity age1new" in result.output
+
+
+def test_identity_remove_cli(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli_module, "remove_identity", lambda *args: "age1old")
+    result = CliRunner().invoke(
+        cli, ["--root", str(tmp_path), "identity", "remove", "secret.sops.yaml", str(tmp_path / "old.age")]
+    )
+    assert result.exit_code == 0
+    assert "Removed age identity age1old" in result.output
+
+
+def test_identity_rotate_command_is_removed(tmp_path):
+    result = CliRunner().invoke(cli, ["--root", str(tmp_path), "identity", "rotate", "secret.sops.yaml"])
+    assert result.exit_code != 0
+    assert "No such command 'rotate'" in result.output
+
+
+def test_rotate_file_cli_for_sops(monkeypatch, tmp_path):
+    _project(tmp_path, [FileEntry("secret.sops.yaml", EncryptionInfo("sops", "age"))])
+    monkeypatch.setattr(cli_module, "rotate_one", lambda *args, **kwargs: None)
+    result = CliRunner().invoke(
+        cli,
+        ["--root", str(tmp_path), "rotate", "file", "secret.sops.yaml", "--recipient", "age1new"],
+    )
+    assert result.exit_code == 0
+    assert "Encryption rotated" in result.output
+
+
+def test_rotate_group_cli_confirms_and_runs(monkeypatch, tmp_path):
+    _project(tmp_path, [FileEntry("secret.sops.yaml", EncryptionInfo("sops", "age"), groups=("production",))])
+    monkeypatch.setattr(cli_module, "rotate_group", lambda *args, **kwargs: [("secret.sops.yaml", "OK")])
+    result = CliRunner().invoke(cli, ["--root", str(tmp_path), "rotate", "group", "production"], input="y\n")
+    assert result.exit_code == 0
+    assert "OK       secret.sops.yaml" in result.output
+
+
+def test_rotate_group_cli_reports_no_matching_group(tmp_path):
+    _project(tmp_path)
+    result = CliRunner().invoke(cli, ["--root", str(tmp_path), "rotate", "group", "missing"], input="y\n")
+    assert result.exit_code != 0
+    assert "No manifest files" in result.output

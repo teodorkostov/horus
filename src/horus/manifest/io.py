@@ -4,11 +4,13 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from horus.errors import ManifestError
+from horus.errors import ManifestError, SecurityError
 from horus.manifest.models import Manifest
 
 
 def load_manifest(path: Path) -> Manifest:
+    if path.is_symlink() or path.parent.is_symlink():
+        raise SecurityError("The manifest and its containing directory must not be symlinks")
     yaml = YAML(typ="safe")
     try:
         with path.open("r", encoding="utf-8") as stream:

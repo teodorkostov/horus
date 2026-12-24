@@ -1,29 +1,47 @@
 # Horus
 
-Horus is a Python package and CLI for discovering and managing encrypted files in existing project trees. It is designed to work alongside SOPS, age, HashiCorp Vault/OpenBao and Ansible Vault rather than implementing cryptography itself.
+Horus is a Python package and CLI for discovering and managing encrypted files in existing project trees. It orchestrates SOPS, age and Ansible Vault; it does not implement cryptography. HashiCorp Vault and OpenBao Transit integration is intentionally deferred to a later milestone.
 
-## Current implementation status
+## Current implementation
 
-This initial milestone implements:
-
-- A pip-installable `horus-secrets` distribution with the `horus` command and import package.
-- A versioned `secrets/manifest.yaml` and non-secret `secrets/metadata.yaml`.
+- Pip-installable `horus-secrets` distribution with the `horus` command and import package.
+- Versioned `secrets/manifest.yaml` and non-secret `secrets/metadata.yaml`.
 - Recursive discovery of SOPS YAML, JSON and dotenv files and fully encrypted Ansible Vault files.
 - Metadata-only scanning: Horus never decrypts or requests credentials during scan.
 - Candidate manifest and diff staging under `/dev/shm`, with explicit approval before manifest replacement.
-- A restricted temporary workspace, atomic manifest writes and a centralized subprocess wrapper for later encryption commands.
-- Initial tests for manifest validation, detection, scanning and temporary-file permissions.
+- SOPS + age encryption of new structured files.
+- Ansible Vault encryption, decryption for internal operations, and password rekey.
+- Individual YAML/JSON secret updates and generated secret rolling.
+- SOPS age-recipient/data-key rotation by decrypting and re-encrypting with the selected recipients.
+- Manifest group rotation with per-file success/failure reporting.
+- Private age identity creation and per-file recipient management (add/remove).
+- Verified ciphertext before replacement and rollback of encrypted-file/manifest updates on failure.
 
-Secret editing, identity rotation, Ansible Vault conversion and shell completion are subsequent milestones and are not yet implemented.
+Not yet implemented: Vault/OpenBao Transit, Ansible Vault to SOPS conversion, Bash/Nushell autocomplete, and the complete distribution-specific installation guide.
 
 ## Requirements
 
-- Python 3.12 or newer (Python 3.15 is the current development target).
-- Linux with `/dev/shm` mounted as `tmpfs` for scanning and future plaintext operations.
-- SOPS, age and Ansible Core for the complete application. They are not required for metadata-only scanning because the scanner detects file markers directly.
-- HashiCorp Vault or OpenBao is optional and is needed only for the corresponding SOPS backend.
+- Python 3.12 or newer.
+- Linux with `/dev/shm` mounted as `tmpfs` for plaintext operations.
+- SOPS and age for SOPS + age operations.
+- Ansible Core for Ansible Vault operations.
+- Vault/OpenBao is not used by this release.
 
-## Install for development
+Horus does not bundle external encryption binaries. Check availability with:
+
+```bash
+horus doctor
+```
+
+## Install
+
+Install from PyPI:
+
+```bash
+python -m pip install --upgrade horus-secrets
+```
+
+For development:
 
 ```bash
 python -m venv .venv
@@ -32,51 +50,162 @@ python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
 ```
 
-Install the application from a built wheel or source distribution with:
-
-```bash
-python -m pip install horus-secrets
-```
-
-The current distribution name is `horus-secrets`; the import package and executable are both named `horus`.
-
 ## Quick start
 
-Initialize a Horus project in an existing project directory:
+Initialize a Horus project and scan existing encrypted files:
 
 ```bash
 horus init
-```
-
-Discover encrypted files without decrypting them:
-
-```bash
 horus scan
 ```
 
-Review the proposed manifest and explicitly approve it:
+Review and approve a scan non-interactively:
 
 ```bash
 horus scan --accept
 ```
 
-List files recorded in the manifest:
+List manifest entries:
 
 ```bash
 horus files
 ```
 
-Check external dependencies and secure temporary storage:
+Use `--root /path/to/project` before a command to select a project directory.
+
+## Create an age identity
+
+Private identities must be stored outside the project directory:
 
 ```bash
-horus doctor
+mkdir -p "$HOME/.config/horus"
+horus identity create "$HOME/.config/horus/production.age"
 ```
 
-Use `--root /path/to/project` before a command to select a project directory:
+The command prints the public age recipient. Keep the private identity secure and outside the project. Provide it to SOPS through the documented environment variable:
 
 ```bash
-horus --root /path/to/project scan --accept
+export SOPS_AGE_KEY_FILE="$HOME/.config/horus/production.age"
 ```
+
+Horus never copies or deletes user-owned identity files.
+
+## Encrypt and register a new file
+
+Prepare a plaintext YAML or JSON file in the project. Encrypt it to a new project-relative destination:
+
+```bash
+horus encrypt config/production.yaml \
+  --output config/production.sops.yaml \
+  --recipient age1examplepublicrecipient
+```
+
+Horus verifies the new ciphertext by decrypting it with the identity supplied through `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY`, then registers it in the manifest. The source plaintext file is left untouched; remove it yourself when appropriate.
+
+To create a fully encrypted Ansible Vault file, set a password in the environment and use the Ansible Vault backend:
+
+```bash
+read -rsp 'Ansible Vault password: ' HORUS_ANSIBLE_VAULT_PASSWORD; printf '\n'
+export HORUS_ANSIBLE_VAULT_PASSWORD
+horus encrypt config/legacy-credentials.yaml \
+  --output config/legacy-credentials.vault \
+  --tool ansible-vault
+```
+
+Horus does not store the password in the project. The command verifies the resulting vault ciphertext before registering it.
+
+## Set an individual secret
+
+Use jq-style paths. The current supported grammar includes object keys, quoted object keys and numeric array indexes; arbitrary jq filters are not executed.
+
+```bash
+horus secret set config/production.sops.yaml \
+  --path '.database.password'
+```
+
+Horus prompts for the replacement value without echoing it. For Ansible Vault files, provide the password with `HORUS_ANSIBLE_VAULT_PASSWORD`.
+
+## Roll an individual secret
+
+Generate a new random password and replace the selected value:
+
+```bash
+horus secret roll config/production.sops.yaml \
+  --path '.database.password' \
+  --type password \
+  --length 32
+```
+
+Supported types are `password`, `hex`, `base64` and `uuid`. The generated value is not printed by default. Use `--show` only when explicitly necessary.
+
+## Add or remove a SOPS age identity
+
+Both commands take the private identity file; Horus derives its public recipient with `age-keygen`. The private identity must be outside the project and have restrictive permissions.
+
+Add an identity after setting an existing identity in `SOPS_AGE_KEY_FILE` (or `SOPS_AGE_KEY`):
+
+```bash
+horus identity add config/production.sops.yaml \
+  "$HOME/.config/horus/production-new.age"
+```
+
+Remove an identity by passing its private identity file:
+
+```bash
+horus identity remove config/production.sops.yaml \
+  "$HOME/.config/horus/production-old.age"
+```
+
+For removal, set `SOPS_AGE_KEY_FILE` (or `SOPS_AGE_KEY`) to an identity that will remain on the file. Horus uses `sops rotate` to update the recipient metadata and rotate the data-encryption key, verifies that the staged file can still be decrypted, then replaces the ciphertext and updates the manifest. Horus never deletes or copies user-owned identity files, and it prevents removing the last recipient.
+
+These commands change only the selected file. If `.sops.yaml` is your source of truth, update its matching creation rule too; a future `sops updatekeys` can otherwise restore the configured recipient set. Removing a recipient does not revoke access to older ciphertext revisions already obtained by that identity.
+
+To replace the complete recipient set or rotate a SOPS data key while retaining the selected recipients, use:
+
+```bash
+horus rotate file config/production.sops.yaml \
+  --recipient age1currentpublicrecipient
+```
+
+The current identity must be available through `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY`.
+
+## Rotate an Ansible Vault password
+
+Provide both old and new passwords through the environment:
+
+```bash
+read -rsp 'Old Ansible Vault password: ' HORUS_ANSIBLE_VAULT_PASSWORD; printf '\n'
+read -rsp 'New Ansible Vault password: ' HORUS_ANSIBLE_VAULT_NEW_PASSWORD; printf '\n'
+export HORUS_ANSIBLE_VAULT_PASSWORD HORUS_ANSIBLE_VAULT_NEW_PASSWORD
+horus rotate file ansible/group_vars/production/vault.yml
+```
+
+For a single file, Horus can also prompt for the old and new passwords if the environment variables are not set. For group rotation, both environment variables are required when the group contains Ansible Vault files.
+
+## Rotate a manifest group
+
+Manifest groups are assigned in `secrets/manifest.yaml`. Preview the affected files and confirm before the batch starts:
+
+```bash
+horus rotate group production \
+  --recipient age1newpublicrecipient \
+  --new-identity "$HOME/.config/horus/production-new.age"
+```
+
+Each file is processed independently and the command reports `OK` or `FAILED` for every file. A failed file retains its original ciphertext; successful files remain successfully rotated.
+
+## Security model
+
+- Scanning is metadata-only. It does not invoke SOPS, age or Ansible Vault and does not decrypt files.
+- Plaintext created by Horus is stored only under `/dev/shm`, after verifying that the directory is backed by `tmpfs`.
+- Horus-created temporary directories use mode `0700`; temporary files use mode `0600`.
+- User-provided passwords and identities are never deleted or copied into the project.
+- Ansible Vault passwords supplied through environment variables are copied only into short-lived files under `/dev/shm` when the external CLI requires a password-file path.
+- External commands use argument arrays and `shell=False`.
+- Encrypted output is verified before it replaces an existing encrypted file.
+- File and manifest updates attempt rollback if either write fails.
+- Horus never writes decrypted plaintext to the project directory.
+- Secret values are not stored in the manifest or metadata.
 
 ## Manifest
 
@@ -89,37 +218,27 @@ project/
     └── metadata.yaml
 ```
 
-The manifest records project-relative file paths, encryption tool, provider, format and public age recipients when detectable. It never stores passwords, private identities, tokens or decrypted values. Existing groups and tags are preserved for files that remain in the scan results.
-
-## Security model
-
-- Scanning is metadata-only. It does not invoke SOPS, age or Ansible Vault and does not decrypt files.
-- Scanning refuses to use a temporary directory unless `/dev/shm` is verified as `tmpfs`.
-- Horus-created temporary directories use mode `0700`; temporary files use mode `0600`.
-- Candidate manifest and diff files are staged in `/dev/shm` and removed when the scan finishes.
-- Manifest replacement is atomic and occurs only after explicit approval.
-- The process wrapper uses argument arrays and `shell=False`; it is intended for future encryption operations.
-- Horus does not delete user-provided identity or password files.
+The manifest records project-relative file paths, encryption tool, provider, format and public age recipients. It never stores passwords, private identities, tokens or decrypted values.
 
 ## Development checks
 
 ```bash
-pytest
-pytest --cov=horus --cov-report=term-missing
+PYTHONPATH=src pytest
+PYTHONPATH=src pytest --cov=horus --cov-report=term-missing
 ruff check .
 ruff format --check .
 mypy src/horus
 ```
 
-## Platform installation guidance
+## Ansible SOPS collection
 
-The complete README will include tested package-manager commands for Arch Linux, Ubuntu and Red Hat once the encryption and conversion workflows are implemented. External tools should be installed from their official distribution channels; Horus will not bundle SOPS, age, Ansible, Vault or OpenBao.
-
-For Ansible projects that use the SOPS collection, install it separately:
+For Ansible playbooks that use the SOPS collection, install it separately:
 
 ```bash
 ansible-galaxy collection install community.sops
 ```
+
+This collection is not a Horus runtime dependency.
 
 ## License
 
