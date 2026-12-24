@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2
+
+- Prevent duplicate Ansible Vault `default` identities by removing `ANSIBLE_VAULT_PASSWORD_FILE` from subprocess environments after Horus resolves credentials.
+
+## 0.4.1
+
+- Allow `secret set` to create a missing final key in an existing mapping.
+- Validate jq-style `--path` values during Click option processing, before prompts or command operations.
+
 ## 0.4.0
 
 - Centralized Ansible Vault password and password-file resolution with `HORUS_` environment precedence and interactive fallback.

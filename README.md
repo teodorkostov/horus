@@ -130,7 +130,7 @@ horus secret set config/production.sops.yaml \
   --path '.database.password'
 ```
 
-Horus prompts for the replacement value without echoing it. For Ansible Vault files, Horus obtains the existing password using the environment-variable/password-file precedence described above, or prompts when none is configured.
+The final object key is created when it does not exist, provided its parent object exists. Existing values are replaced; missing intermediate objects and out-of-range array indexes are not created. Horus validates the path before prompting for the replacement value, which is entered without echoing. For Ansible Vault files, Horus obtains the existing password using the environment-variable/password-file precedence described above, or prompts when none is configured.
 
 ## Roll an individual secret
 

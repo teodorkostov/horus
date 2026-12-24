@@ -53,7 +53,45 @@ def test_secret_set_cli(monkeypatch, tmp_path):
         input="new\nnew\n",
     )
     assert result.exit_code == 0
-    assert "Updated secret.sops.yaml:.password" in result.output
+    assert "Set secret.sops.yaml:.password" in result.output
+
+
+def test_secret_set_rejects_invalid_path_before_prompt(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        cli_module.click,
+        "prompt",
+        lambda *args, **kwargs: pytest.fail("secret prompt ran before path validation"),
+    )
+    monkeypatch.setattr(
+        cli_module,
+        "set_secret",
+        lambda *args: pytest.fail("secret operation ran with an invalid path"),
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        ["--root", str(tmp_path), "secret", "set", "secret.sops.yaml", "--path", ".password."],
+    )
+
+    assert result.exit_code != 0
+    assert "Invalid secret path" in result.output
+    assert "New secret value" not in result.output
+
+
+def test_secret_roll_rejects_invalid_path_before_operation(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        cli_module,
+        "roll_secret",
+        lambda *args: pytest.fail("secret operation ran with an invalid path"),
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        ["--root", str(tmp_path), "secret", "roll", "secret.sops.yaml", "--path", ".password."],
+    )
+
+    assert result.exit_code != 0
+    assert "Invalid secret path" in result.output
 
 
 def test_identity_create_cli(monkeypatch, tmp_path):

@@ -61,6 +61,31 @@ def test_set_ansible_vault_secret_composes_backend_operations(
     assert source.read_bytes() == b"new-vault-ciphertext"
 
 
+def test_set_ansible_vault_secret_creates_new_root_key(
+    monkeypatch, tmp_path: Path
+) -> None:
+    entry = FileEntry("asdf.yaml", EncryptionInfo("ansible-vault", format="opaque"))
+    source = _project(tmp_path, entry)
+    updated_plaintext = []
+    decrypted = iter([b"existing: value\n", b"existing: value\nasdf_secret: new-value\n"])
+
+    monkeypatch.setenv("HORUS_ANSIBLE_VAULT_PASSWORD", "password")
+    monkeypatch.setattr(secrets, "ansible_vault_decrypt", lambda *args: next(decrypted))
+    monkeypatch.setattr(
+        secrets,
+        "ansible_vault_encrypt",
+        lambda plaintext, *args: updated_plaintext.append(plaintext) or b"new-vault-ciphertext",
+    )
+    monkeypatch.setattr(
+        secrets, "TemporaryWorkspace", lambda: TemporaryWorkspace(tmp_path, require_tmpfs=False)
+    )
+
+    secrets.set_secret(tmp_path, entry.path, ".asdf_secret", "new-value")
+
+    assert b"asdf_secret: new-value" in updated_plaintext[0]
+    assert source.read_bytes() == b"new-vault-ciphertext"
+
+
 def test_set_secret_rejects_sops_without_age(tmp_path: Path) -> None:
     entry = FileEntry("db.yaml", EncryptionInfo("sops", "vault", "yaml"))
     _project(tmp_path, entry)

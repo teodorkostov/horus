@@ -85,8 +85,6 @@ def set_secret_value(document: Any, expression: str, value: Any) -> None:
         if isinstance(parent, list) and isinstance(key, int):
             parent[key] = value
         elif isinstance(parent, dict) and isinstance(key, str):
-            if key not in parent:
-                raise HorusError(f"Secret path does not exist: {expression}")
             parent[key] = value
         else:
             raise HorusError(f"Secret path has an incompatible container: {expression}")

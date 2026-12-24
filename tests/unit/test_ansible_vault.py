@@ -7,10 +7,10 @@ from horus.operations.temporary import TemporaryWorkspace
 
 
 def test_ansible_vault_decrypt_uses_private_temp_files(monkeypatch, tmp_path: Path) -> None:
-    seen: list[list[str]] = []
+    seen: list[tuple[list[str], dict[str, object]]] = []
 
     def fake_run(arguments, **kwargs):
-        seen.append(arguments)
+        seen.append((arguments, kwargs))
         output = Path(arguments[arguments.index("--output") + 1])
         output.write_bytes(b"secret: value\n")
         return b""
@@ -21,9 +21,11 @@ def test_ansible_vault_decrypt_uses_private_temp_files(monkeypatch, tmp_path: Pa
             tmp_path / "vault.yml", "password", workspace
         )
         assert result == b"secret: value\n"
-        password_path = Path(seen[0][seen[0].index("--vault-password-file") + 1])
+        command, options = seen[0]
+        password_path = Path(command[command.index("--vault-password-file") + 1])
         assert password_path.parent == workspace.path
         assert password_path.stat().st_mode & 0o777 == 0o600
+        assert options["env"] == {"ANSIBLE_VAULT_PASSWORD_FILE": None}
 
 
 def test_ansible_vault_rekey_uses_ciphertext_copy_in_tmpfs(
@@ -31,10 +33,10 @@ def test_ansible_vault_rekey_uses_ciphertext_copy_in_tmpfs(
 ) -> None:
     source = tmp_path / "vault.yml"
     source.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\noldciphertext")
-    captured: list[list[str]] = []
+    captured: list[tuple[list[str], dict[str, object]]] = []
 
     def fake_run(arguments, **kwargs):
-        captured.append(arguments)
+        captured.append((arguments, kwargs))
         staged = Path(arguments[-1])
         staged.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\nnewciphertext")
         return b""
@@ -46,8 +48,9 @@ def test_ansible_vault_rekey_uses_ciphertext_copy_in_tmpfs(
         )
         assert result.endswith(b"newciphertext")
         assert source.read_bytes().endswith(b"oldciphertext")
-        command = captured[0]
+        command, options = captured[0]
         assert "--output" not in command
+        assert options["env"] == {"ANSIBLE_VAULT_PASSWORD_FILE": None}
         assert Path(command[-1]).parent == workspace.path
 
 
@@ -68,6 +71,29 @@ def test_ansible_vault_encrypt_writes_to_temporary_output(monkeypatch, tmp_path:
         command = seen[0]
         assert command[1] == "encrypt"
         assert Path(command[command.index("--output") + 1]).parent == workspace.path
+
+
+def test_ansible_vault_encrypt_ignores_environment_password_file(
+    monkeypatch, tmp_path: Path
+) -> None:
+    captured: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(arguments, **kwargs):
+        captured.append((arguments, kwargs))
+        Path(arguments[arguments.index("--output") + 1]).write_bytes(
+            b"$ANSIBLE_VAULT;1.1;AES256\ncipher"
+        )
+        return b""
+
+    monkeypatch.setenv("ANSIBLE_VAULT_PASSWORD_FILE", "/home/user/.vault-pass")
+    monkeypatch.setattr(ansible_vault, "run_checked_command", fake_run)
+
+    with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
+        ansible_vault.ansible_vault_encrypt(b"secret: value", "password", workspace)
+
+    command, options = captured[0]
+    assert "--vault-password-file" in command
+    assert options["env"] == {"ANSIBLE_VAULT_PASSWORD_FILE": None}
 
 
 def test_ansible_vault_rekey_uses_existing_target_vault_id(monkeypatch, tmp_path: Path) -> None:

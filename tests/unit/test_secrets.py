@@ -22,9 +22,17 @@ def test_set_secret_value() -> None:
     assert document["service"]["accounts"][0]["password"] == "new"
 
 
-def test_set_secret_value_rejects_missing_key() -> None:
-    with pytest.raises(HorusError):
-        set_secret_value({"service": {}}, ".service.password", "new")
+def test_set_secret_value_creates_missing_mapping_key() -> None:
+    document = {"service": {"name": "api"}}
+
+    set_secret_value(document, ".service.password", "new")
+
+    assert document["service"]["password"] == "new"
+
+
+def test_set_secret_value_does_not_create_missing_parent() -> None:
+    with pytest.raises(HorusError, match="does not exist"):
+        set_secret_value({"service": {}}, ".service.database.password", "new")
 
 
 def test_generate_secret_formats() -> None:

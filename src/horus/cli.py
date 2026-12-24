@@ -14,8 +14,16 @@ from horus.commands.scan import scan_project
 from horus.commands.secrets import roll_secret, set_secret
 from horus.errors import HorusError
 from horus.manifest import load_manifest
+from horus.operations.secrets import parse_secret_path
 from horus.operations.sops import age_create_identity, age_validate_recipients
 from horus.utils.credentials import ansible_vault_password, prompt_new_ansible_vault_password
+
+
+def _validate_secret_path(value: str) -> None:
+    try:
+        parse_secret_path(value)
+    except HorusError as error:
+        raise click.ClickException(f"Invalid value for '--path': {error}") from error
 
 
 @click.group()
@@ -146,15 +154,21 @@ def secret_group() -> None:
 
 @secret_group.command("set")
 @click.argument("file_path")
-@click.option("--path", "secret_path", required=True, help="jq-style path, e.g. .database.password")
+@click.option(
+    "--path",
+    "secret_path",
+    required=True,
+    help="jq-style path, e.g. .database.password",
+)
 @click.pass_context
 def secret_set_command(context: click.Context, file_path: str, secret_path: str) -> None:
+    _validate_secret_path(secret_path)
     value = click.prompt("New secret value", hide_input=True, confirmation_prompt=True)
     try:
         set_secret(context.obj["root"], file_path, secret_path, value)
     except (OSError, HorusError) as error:
         raise click.ClickException(str(error)) from error
-    click.echo(f"Updated {file_path}:{secret_path}")
+    click.echo(f"Set {file_path}:{secret_path}")
 
 
 @secret_group.command("roll")
@@ -171,6 +185,7 @@ def secret_set_command(context: click.Context, file_path: str, secret_path: str)
 def secret_roll_command(
     context: click.Context, file_path: str, secret_path: str, kind: str, length: int, show: bool
 ) -> None:
+    _validate_secret_path(secret_path)
     try:
         value = roll_secret(context.obj["root"], file_path, secret_path, kind, length)
     except (OSError, HorusError) as error:
