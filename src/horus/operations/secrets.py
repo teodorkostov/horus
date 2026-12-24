@@ -14,14 +14,16 @@ from horus.errors import HorusError
 from horus.operations.temporary import TemporaryWorkspace
 
 
-def parse_secret_path(expression: str) -> list[str | int]:
+def parse_secret_path(expression: str) -> list[str | int | None]:
     if not expression.startswith("."):
         raise HorusError("Secret paths must use jq-style syntax and start with '.'")
-    tokens: list[str | int] = []
+    tokens: list[str | int | None] = []
     index = 0
     while index < len(expression):
         if expression[index] == ".":
             index += 1
+            if index < len(expression) and expression[index] == "[":
+                continue
             if index < len(expression) and expression[index] == '"':
                 end = index + 1
                 escaped = False
@@ -58,9 +60,12 @@ def parse_secret_path(expression: str) -> list[str | int]:
             if end < 0:
                 raise HorusError(f"Invalid array index in secret path: {expression}")
             value = expression[index + 1 : end]
-            if not value.isdigit():
+            if value == "":
+                tokens.append(None)
+            elif value.isdigit():
+                tokens.append(int(value))
+            else:
                 raise HorusError("Only non-negative numeric array indexes are supported")
-            tokens.append(int(value))
             index = end + 1
         else:
             raise HorusError(f"Invalid secret path: {expression}")
@@ -69,27 +74,51 @@ def parse_secret_path(expression: str) -> list[str | int]:
     return tokens
 
 
-def _parent_and_key(document: Any, tokens: list[str | int]) -> tuple[Any, str | int]:
-    current = document
-    for token in tokens[:-1]:
-        try:
-            current = current[token]
-        except (KeyError, IndexError, TypeError) as error:
-            raise HorusError(f"Secret path does not exist before {token!r}") from error
-    return current, tokens[-1]
+def _container_for(next_token: str | int | None) -> dict[str, Any] | list[Any]:
+    return [] if not isinstance(next_token, str) else {}
 
 
 def set_secret_value(document: Any, expression: str, value: Any) -> None:
-    parent, key = _parent_and_key(document, parse_secret_path(expression))
-    try:
-        if isinstance(parent, list) and isinstance(key, int):
-            parent[key] = value
-        elif isinstance(parent, dict) and isinstance(key, str):
-            parent[key] = value
+    tokens = parse_secret_path(expression)
+    current = document
+
+    for position, token in enumerate(tokens[:-1]):
+        next_token = tokens[position + 1]
+        if isinstance(token, str):
+            if not isinstance(current, dict):
+                raise HorusError(f"Secret path has an incompatible container: {expression}")
+            if token not in current or current[token] is None:
+                current[token] = _container_for(next_token)
+            current = current[token]
+        elif isinstance(token, int):
+            if not isinstance(current, list):
+                raise HorusError(f"Secret path has an incompatible container: {expression}")
+            if token >= len(current):
+                current.extend([None] * (token + 1 - len(current)))
+            if current[token] is None:
+                current[token] = _container_for(next_token)
+            current = current[token]
         else:
+            if not isinstance(current, list):
+                raise HorusError(f"Secret path has an incompatible container: {expression}")
+            current.append(_container_for(next_token))
+            current = current[-1]
+
+    key = tokens[-1]
+    if isinstance(key, str):
+        if not isinstance(current, dict):
             raise HorusError(f"Secret path has an incompatible container: {expression}")
-    except (IndexError, KeyError) as error:
-        raise HorusError(f"Secret path does not exist: {expression}") from error
+        current[key] = value
+    elif isinstance(key, int):
+        if not isinstance(current, list):
+            raise HorusError(f"Secret path has an incompatible container: {expression}")
+        if key >= len(current):
+            current.extend([None] * (key + 1 - len(current)))
+        current[key] = value
+    else:
+        if not isinstance(current, list):
+            raise HorusError(f"Secret path has an incompatible container: {expression}")
+        current.append(value)
 
 
 def generate_secret(kind: str = "password", length: int = 32) -> str:

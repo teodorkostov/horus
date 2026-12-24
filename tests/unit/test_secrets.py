@@ -30,9 +30,52 @@ def test_set_secret_value_creates_missing_mapping_key() -> None:
     assert document["service"]["password"] == "new"
 
 
-def test_set_secret_value_does_not_create_missing_parent() -> None:
-    with pytest.raises(HorusError, match="does not exist"):
-        set_secret_value({"service": {}}, ".service.database.password", "new")
+def test_set_secret_value_creates_missing_nested_mappings() -> None:
+    document = {"service": {}}
+
+    set_secret_value(document, ".service.database.password", "new")
+
+    assert document == {"service": {"database": {"password": "new"}}}
+
+
+def test_set_secret_value_creates_missing_array_and_appends_mapping() -> None:
+    document = {}
+
+    set_secret_value(document, ".array.[].user", "new")
+
+    assert document == {"array": [{"user": "new"}]}
+
+
+def test_set_secret_value_appends_to_existing_array() -> None:
+    document = {"array": [{"user": "old"}]}
+
+    set_secret_value(document, ".array[].user", "new")
+
+    assert document == {"array": [{"user": "old"}, {"user": "new"}]}
+
+
+def test_set_secret_value_creates_missing_array_for_numeric_index() -> None:
+    document = {}
+
+    set_secret_value(document, ".array[0].user", "new")
+
+    assert document == {"array": [{"user": "new"}]}
+
+
+def test_set_secret_value_expands_array_to_requested_index() -> None:
+    document = {"array": []}
+
+    set_secret_value(document, ".array[2].user", "new")
+
+    assert document == {"array": [None, None, {"user": "new"}]}
+
+
+def test_set_secret_value_appends_scalar_to_missing_array() -> None:
+    document = {}
+
+    set_secret_value(document, ".array.[]", "new")
+
+    assert document == {"array": ["new"]}
 
 
 def test_generate_secret_formats() -> None:

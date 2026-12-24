@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+
+- Create missing dictionaries and arrays when setting a nested secret path.
+- Support empty array selectors (`[]`) to append a new scalar or nested object.
+- Create or extend arrays when a numeric index is used in a missing path.
+
 ## 0.4.2
 
 - Prevent duplicate Ansible Vault `default` identities by removing `ANSIBLE_VAULT_PASSWORD_FILE` from subprocess environments after Horus resolves credentials.

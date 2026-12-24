@@ -100,3 +100,34 @@ def test_set_secret_rejects_sops_dotenv(tmp_path: Path) -> None:
 
     with pytest.raises(HorusError, match="dotenv"):
         secrets.set_secret(tmp_path, entry.path, ".PASSWORD", "x")
+
+
+def test_set_ansible_vault_secret_creates_missing_nested_array_path(
+    monkeypatch, tmp_path: Path
+) -> None:
+    entry = FileEntry("asdf.yaml", EncryptionInfo("ansible-vault", format="opaque"))
+    source = _project(tmp_path, entry)
+    encrypted_plaintext = []
+    decrypted = iter(
+        [
+            b"existing: value\n",
+            b"existing: value\narray:\n- user: new-value\n",
+        ]
+    )
+
+    monkeypatch.setenv("HORUS_ANSIBLE_VAULT_PASSWORD", "password")
+    monkeypatch.setattr(secrets, "ansible_vault_decrypt", lambda *args: next(decrypted))
+    monkeypatch.setattr(
+        secrets,
+        "ansible_vault_encrypt",
+        lambda plaintext, *args: encrypted_plaintext.append(plaintext) or b"new-vault-ciphertext",
+    )
+    monkeypatch.setattr(
+        secrets, "TemporaryWorkspace", lambda: TemporaryWorkspace(tmp_path, require_tmpfs=False)
+    )
+
+    secrets.set_secret(tmp_path, entry.path, ".array.[].user", "new-value")
+
+    assert b"array:" in encrypted_plaintext[0]
+    assert b"user: new-value" in encrypted_plaintext[0]
+    assert source.read_bytes() == b"new-vault-ciphertext"

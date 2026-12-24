@@ -123,14 +123,14 @@ When both prefixed and standard Ansible credentials are configured, the `HORUS_`
 
 ## Set an individual secret
 
-Use jq-style paths. The current supported grammar includes object keys, quoted object keys and numeric array indexes; arbitrary jq filters are not executed.
+Use jq-style paths. The supported grammar includes object keys, quoted object keys, numeric array indexes and an empty array selector (`[]`) for appending a new item; arbitrary jq filters are not executed.
 
 ```bash
 horus secret set config/production.sops.yaml \
   --path '.database.password'
 ```
 
-The final object key is created when it does not exist, provided its parent object exists. Existing values are replaced; missing intermediate objects and out-of-range array indexes are not created. Horus validates the path before prompting for the replacement value, which is entered without echoing. For Ansible Vault files, Horus obtains the existing password using the environment-variable/password-file precedence described above, or prompts when none is configured.
+Missing intermediate objects and arrays are created from the next path segment. Numeric array indexes create or extend the list as needed (intermediate gaps are filled with `null`), and an empty array selector appends a new item. For example, `.array.[].user` creates the array if needed and appends an object containing `user`. Existing values are replaced. Horus validates the path before prompting for the replacement value, which is entered without echoing. For Ansible Vault files, Horus obtains the existing password using the environment-variable/password-file precedence described above, or prompts when none is configured.
 
 ## Roll an individual secret
 
