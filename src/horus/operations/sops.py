@@ -10,6 +10,7 @@ from horus.errors import HorusError, SecurityError
 from horus.operations.temporary import TemporaryWorkspace
 from horus.utils.processes import run_checked_command
 
+
 _AGE_RECIPIENT = re.compile(r"^age1[0-9a-z]+$")
 
 

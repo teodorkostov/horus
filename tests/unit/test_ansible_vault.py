@@ -41,7 +41,9 @@ def test_ansible_vault_rekey_uses_ciphertext_copy_in_tmpfs(
 
     monkeypatch.setattr(ansible_vault, "run_checked_command", fake_run)
     with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
-        result = ansible_vault.ansible_vault_rekey(source, "old", "new", workspace)
+        result = ansible_vault.ansible_vault_rekey(
+            source, "old", workspace, new_password="new"
+        )
         assert result.endswith(b"newciphertext")
         assert source.read_bytes().endswith(b"oldciphertext")
         command = captured[0]
@@ -66,3 +68,52 @@ def test_ansible_vault_encrypt_writes_to_temporary_output(monkeypatch, tmp_path:
         command = seen[0]
         assert command[1] == "encrypt"
         assert Path(command[command.index("--output") + 1]).parent == workspace.path
+
+
+def test_ansible_vault_rekey_uses_existing_target_vault_id(monkeypatch, tmp_path: Path) -> None:
+    source = tmp_path / "vault.yml"
+    source.write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\noldciphertext")
+    captured: list[list[str]] = []
+
+    def fake_run(arguments, **kwargs):
+        captured.append(arguments)
+        Path(arguments[-1]).write_bytes(
+            b"$ANSIBLE_VAULT;1.2;AES256;production\nnewciphertext"
+        )
+        return b""
+
+    monkeypatch.setattr(ansible_vault, "run_checked_command", fake_run)
+    with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
+        result = ansible_vault.ansible_vault_rekey(
+            source, "old", workspace, new_vault_id="production@/vault/password-client"
+        )
+
+    assert b"production" in result
+    command = captured[0]
+    assert command[command.index("--new-vault-id") + 1] == (
+        "production@/vault/password-client"
+    )
+    assert "--new-vault-password-file" not in command
+
+
+def test_ansible_vault_decrypt_supports_vault_id(monkeypatch, tmp_path: Path) -> None:
+    captured: list[list[str]] = []
+
+    def fake_run(arguments, **kwargs):
+        captured.append(arguments)
+        Path(arguments[arguments.index("--output") + 1]).write_bytes(b"secret: value\n")
+        return b""
+
+    monkeypatch.setattr(ansible_vault, "run_checked_command", fake_run)
+    with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
+        result = ansible_vault.ansible_vault_decrypt(
+            tmp_path / "vault.yml",
+            None,
+            workspace,
+            vault_id="production@/vault/password-client",
+        )
+
+    assert result == b"secret: value\n"
+    assert captured[0][captured[0].index("--vault-id") + 1] == (
+        "production@/vault/password-client"
+    )

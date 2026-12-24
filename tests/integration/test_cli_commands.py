@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from click.testing import CliRunner
 
 from horus import cli as cli_module
@@ -110,3 +111,107 @@ def test_rotate_group_cli_reports_no_matching_group(tmp_path):
     result = CliRunner().invoke(cli, ["--root", str(tmp_path), "rotate", "group", "missing"], input="y\n")
     assert result.exit_code != 0
     assert "No manifest files" in result.output
+
+
+def test_rotate_file_ansible_vault_requires_password_mode_or_vault_id(tmp_path):
+    _project(
+        tmp_path,
+        [FileEntry("vault.yml", EncryptionInfo("ansible-vault"))],
+    )
+    result = CliRunner().invoke(
+        cli, ["--root", str(tmp_path), "rotate", "file", "vault.yml"]
+    )
+    assert result.exit_code != 0
+    assert "requires exactly one of --password or --vault-id" in result.output
+
+
+def test_rotate_file_ansible_vault_prompts_for_new_password(monkeypatch, tmp_path):
+    _project(
+        tmp_path,
+        [FileEntry("vault.yml", EncryptionInfo("ansible-vault"))],
+    )
+    captured = {}
+    monkeypatch.setattr(cli_module, "ansible_vault_password", lambda: "old-password")
+    monkeypatch.setattr(cli_module, "prompt_new_ansible_vault_password", lambda: "new-password")
+    monkeypatch.setattr(cli_module, "rotate_one", lambda *args, **kwargs: captured.update(kwargs))
+
+    result = CliRunner().invoke(
+        cli, ["--root", str(tmp_path), "rotate", "file", "vault.yml", "--password"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["old_password"] == "old-password"
+    assert captured["new_password"] == "new-password"
+    assert captured["new_vault_id"] is None
+
+
+def test_rotate_file_ansible_vault_uses_existing_target_vault_id(monkeypatch, tmp_path):
+    _project(
+        tmp_path,
+        [FileEntry("vault.yml", EncryptionInfo("ansible-vault"))],
+    )
+    captured = {}
+    monkeypatch.setattr(cli_module, "ansible_vault_password", lambda: "old-password")
+    monkeypatch.setattr(
+        cli_module, "prompt_new_ansible_vault_password",
+        lambda: pytest.fail("must not prompt for an existing vault ID"),
+    )
+    monkeypatch.setattr(cli_module, "rotate_one", lambda *args, **kwargs: captured.update(kwargs))
+
+    result = CliRunner().invoke(
+        cli,
+        [
+            "--root", str(tmp_path), "rotate", "file", "vault.yml",
+            "--vault-id", "production@/vault/password-client",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["old_password"] == "old-password"
+    assert captured["new_password"] is None
+    assert captured["new_vault_id"] == "production@/vault/password-client"
+
+
+def test_rotate_group_ansible_vault_requires_new_credential_choice(tmp_path):
+    _project(
+        tmp_path,
+        [
+            FileEntry(
+                "vault.yml", EncryptionInfo("ansible-vault"), groups=("production",)
+            )
+        ],
+    )
+    result = CliRunner().invoke(
+        cli, ["--root", str(tmp_path), "rotate", "group", "production"], input="y\n"
+    )
+    assert result.exit_code != 0
+    assert "requires exactly one of --password or --vault-id" in result.output
+
+
+def test_rotate_group_ansible_vault_prompts_once_for_new_password(monkeypatch, tmp_path):
+    _project(
+        tmp_path,
+        [
+            FileEntry(
+                "vault.yml", EncryptionInfo("ansible-vault"), groups=("production",)
+            )
+        ],
+    )
+    captured = {}
+    monkeypatch.setattr(cli_module, "ansible_vault_password", lambda: "old-password")
+    monkeypatch.setattr(cli_module, "prompt_new_ansible_vault_password", lambda: "new-password")
+    monkeypatch.setattr(
+        cli_module,
+        "rotate_group",
+        lambda *args, **kwargs: captured.update(kwargs) or [("vault.yml", "OK")],
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        ["--root", str(tmp_path), "rotate", "group", "production", "--password"],
+        input="y\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["old_password"] == "old-password"
+    assert captured["new_password"] == "new-password"

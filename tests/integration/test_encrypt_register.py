@@ -35,7 +35,9 @@ def test_encrypt_register_supports_ansible_vault(monkeypatch, tmp_path: Path) ->
     initialize_project(tmp_path)
     source = tmp_path / "legacy.yaml"
     source.write_text("password: plaintext\n")
-    monkeypatch.setenv("HORUS_ANSIBLE_VAULT_PASSWORD", "vault-password")
+    monkeypatch.setenv("HORUS_ANSIBLE_VAULT_NEW_PASSWORD", "must-not-be-used")
+    monkeypatch.setenv("HORUS_ANSIBLE_VAULT_PASSWORD", "existing-password")
+    monkeypatch.setattr(files, "prompt_new_ansible_vault_password", lambda: "vault-password")
     monkeypatch.setattr(files, "ansible_vault_encrypt", lambda plaintext, password, workspace: b"vault-ciphertext")
     monkeypatch.setattr(files, "ansible_vault_decrypt", lambda path, password, workspace: b"password: plaintext\n")
 

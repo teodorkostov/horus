@@ -102,17 +102,24 @@ horus encrypt config/production.yaml \
 
 Horus verifies the new ciphertext by decrypting it with the identity supplied through `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY`, then registers it in the manifest. The source plaintext file is left untouched; remove it yourself when appropriate.
 
-To create a fully encrypted Ansible Vault file, set a password in the environment and use the Ansible Vault backend:
+To create a fully encrypted Ansible Vault file, use the Ansible Vault backend. Horus prompts for the new password twice; new passwords are never read from environment variables:
 
 ```bash
-read -rsp 'Ansible Vault password: ' HORUS_ANSIBLE_VAULT_PASSWORD; printf '\n'
-export HORUS_ANSIBLE_VAULT_PASSWORD
 horus encrypt config/legacy-credentials.yaml \
   --output config/legacy-credentials.vault \
   --tool ansible-vault
 ```
 
 Horus does not store the password in the project. The command verifies the resulting vault ciphertext before registering it.
+
+For commands that need to decrypt an existing Ansible Vault file, Horus checks these credentials in order:
+
+1. `HORUS_ANSIBLE_VAULT_PASSWORD`
+2. `HORUS_ANSIBLE_VAULT_PASSWORD_FILE`
+3. `ANSIBLE_VAULT_PASSWORD`
+4. `ANSIBLE_VAULT_PASSWORD_FILE`
+
+When both prefixed and standard Ansible credentials are configured, the `HORUS_` values take precedence and Horus prints a notice. When no credential is configured, Horus prompts for the existing password. Password-file variables refer to regular UTF-8 files; trailing line endings are removed.
 
 ## Set an individual secret
 
@@ -123,7 +130,7 @@ horus secret set config/production.sops.yaml \
   --path '.database.password'
 ```
 
-Horus prompts for the replacement value without echoing it. For Ansible Vault files, provide the password with `HORUS_ANSIBLE_VAULT_PASSWORD`.
+Horus prompts for the replacement value without echoing it. For Ansible Vault files, Horus obtains the existing password using the environment-variable/password-file precedence described above, or prompts when none is configured.
 
 ## Roll an individual secret
 
@@ -171,16 +178,20 @@ The current identity must be available through `SOPS_AGE_KEY_FILE` or `SOPS_AGE_
 
 ## Rotate an Ansible Vault password
 
-Provide both old and new passwords through the environment:
+Ansible Vault rotation requires an explicit choice for the new encryption credential. Use `--password` to prompt for a new password:
 
 ```bash
-read -rsp 'Old Ansible Vault password: ' HORUS_ANSIBLE_VAULT_PASSWORD; printf '\n'
-read -rsp 'New Ansible Vault password: ' HORUS_ANSIBLE_VAULT_NEW_PASSWORD; printf '\n'
-export HORUS_ANSIBLE_VAULT_PASSWORD HORUS_ANSIBLE_VAULT_NEW_PASSWORD
-horus rotate file ansible/group_vars/production/vault.yml
+horus rotate file ansible/group_vars/production/vault.yml --password
 ```
 
-For a single file, Horus can also prompt for the old and new passwords if the environment variables are not set. For group rotation, both environment variables are required when the group contains Ansible Vault files.
+Alternatively, use an existing Ansible vault identity as the target. Ansible vault identities use `LABEL@SOURCE`, where the source can be a password file, executable password client, or prompt:
+
+```bash
+horus rotate file ansible/group_vars/production/vault.yml \
+  --vault-id production@"$HOME/.config/ansible/production-password-client"
+```
+
+The old password is resolved from the environment variables/password files above, or prompted for when none is configured. Horus never reads a new password from an environment variable. Group rotation supports the same `--password` and `--vault-id` choices and uses the selected new credential for each Ansible Vault file in the group.
 
 ## Rotate a manifest group
 
@@ -200,7 +211,7 @@ Each file is processed independently and the command reports `OK` or `FAILED` fo
 - Plaintext created by Horus is stored only under `/dev/shm`, after verifying that the directory is backed by `tmpfs`.
 - Horus-created temporary directories use mode `0700`; temporary files use mode `0600`.
 - User-provided passwords and identities are never deleted or copied into the project.
-- Ansible Vault passwords supplied through environment variables are copied only into short-lived files under `/dev/shm` when the external CLI requires a password-file path.
+- Existing Ansible Vault passwords resolved from environment variables or password files are copied only into short-lived files under `/dev/shm` when the external CLI requires a password-file path. New passwords are prompted for and are never read from environment variables.
 - External commands use argument arrays and `shell=False`.
 - Encrypted output is verified before it replaces an existing encrypted file.
 - File and manifest updates attempt rollback if either write fails.

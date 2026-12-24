@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Centralized Ansible Vault password and password-file resolution with `HORUS_` environment precedence and interactive fallback.
+- Added support for `ANSIBLE_VAULT_PASSWORD` and `ANSIBLE_VAULT_PASSWORD_FILE` alongside Horus-prefixed variables.
+- Changed new Ansible Vault passwords to always be entered through a confirmation prompt.
+- Required Ansible Vault rotation to select either `--password` or an existing `--vault-id LABEL@SOURCE`.
+
 ## 0.3.0
 
 - Replaced `identity rotate` with `identity add` and `identity remove` for SOPS age recipients.

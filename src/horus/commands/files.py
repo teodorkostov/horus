@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from horus.errors import HorusError
@@ -15,7 +14,7 @@ from horus.operations.sops import (
     sops_format_for_path,
 )
 from horus.operations.temporary import TemporaryWorkspace
-from horus.utils.credentials import age_environment
+from horus.utils.credentials import age_environment, prompt_new_ansible_vault_password
 
 
 def encrypt_and_register(
@@ -64,11 +63,7 @@ def encrypt_and_register(
                 recipients=selected,
             )
         elif tool == "ansible-vault":
-            password = os.environ.get("HORUS_ANSIBLE_VAULT_PASSWORD")
-            if password is None:
-                raise HorusError(
-                    "Set HORUS_ANSIBLE_VAULT_PASSWORD to encrypt an Ansible Vault file"
-                )
+            password = prompt_new_ansible_vault_password()
             ciphertext = ansible_vault_encrypt(plaintext, password, workspace)
             staged = workspace.create_file("new-vault-ciphertext", ciphertext)
             if ansible_vault_decrypt(staged, password, workspace) != plaintext:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -15,7 +14,7 @@ from horus.operations.sops import (
 )
 from horus.operations.temporary import TemporaryWorkspace
 from horus.operations.transactions import replace_encrypted_file_and_manifest
-from horus.utils.credentials import age_environment
+from horus.utils.credentials import age_environment, ansible_vault_password
 
 
 def _registered_file(root: Path, relative_path: str) -> tuple[Path, FileEntry]:
@@ -81,14 +80,21 @@ def _rotate_ansible_vault_file(
     entry: FileEntry,
     old_password: str | None,
     new_password: str | None,
+    new_vault_id: str | None,
     workspace: TemporaryWorkspace,
 ) -> tuple[bytes, FileEntry]:
-    if old_password is None or new_password is None:
-        raise HorusError("Old and new Ansible Vault passwords are required")
+    if old_password is None:
+        raise HorusError("An existing Ansible Vault password is required")
+    if (new_password is None) == (new_vault_id is None):
+        raise HorusError("Ansible Vault rotation requires either --password or --vault-id")
     original_plaintext = ansible_vault_decrypt(source, old_password, workspace)
-    ciphertext = ansible_vault_rekey(source, old_password, new_password, workspace)
+    ciphertext = ansible_vault_rekey(
+        source, old_password, workspace, new_password=new_password, new_vault_id=new_vault_id
+    )
     staged = workspace.create_file("ansible-vault-rekeyed-check", ciphertext)
-    verified = ansible_vault_decrypt(staged, new_password, workspace)
+    verified = ansible_vault_decrypt(
+        staged, new_password, workspace, vault_id=new_vault_id
+    )
     if verified != original_plaintext:
         raise HorusError("Ansible Vault password rotation verification failed")
     return ciphertext, entry
@@ -101,11 +107,10 @@ def rotate_one(
     recipients: tuple[str, ...] | None = None,
     old_password: str | None = None,
     new_password: str | None = None,
+    new_vault_id: str | None = None,
     new_identity: Path | None = None,
 ) -> None:
     source, entry = _registered_file(root, relative_path)
-    old_password = old_password or os.environ.get("HORUS_ANSIBLE_VAULT_PASSWORD")
-    new_password = new_password or os.environ.get("HORUS_ANSIBLE_VAULT_NEW_PASSWORD")
     with TemporaryWorkspace() as workspace:
         if entry.encryption.tool == "sops":
             ciphertext, updated_entry = _rotate_sops_file(
@@ -114,8 +119,11 @@ def rotate_one(
         elif entry.encryption.tool == "ansible-vault":
             if new_identity is not None:
                 raise HorusError("A new age identity can only be used to rotate a SOPS file")
+            if (new_password is None) == (new_vault_id is None):
+                raise HorusError("Ansible Vault rotation requires either --password or --vault-id")
+            old_password = old_password or ansible_vault_password()
             ciphertext, updated_entry = _rotate_ansible_vault_file(
-                source, entry, old_password, new_password, workspace
+                source, entry, old_password, new_password, new_vault_id, workspace
             )
         else:
             raise HorusError(f"Unsupported encryption tool: {entry.encryption.tool}")
@@ -129,12 +137,21 @@ def rotate_group(
     recipients: tuple[str, ...] | None = None,
     old_password: str | None = None,
     new_password: str | None = None,
+    new_vault_id: str | None = None,
     new_identity: Path | None = None,
 ) -> list[tuple[str, str]]:
     manifest = load_manifest(root / "secrets" / "manifest.yaml")
     entries = [entry for entry in manifest.files if group in entry.groups]
     if not entries:
         raise HorusError(f"No manifest files belong to group: {group}")
+    has_vault_files = any(entry.encryption.tool == "ansible-vault" for entry in entries)
+    if has_vault_files:
+        if (new_password is None) == (new_vault_id is None):
+            raise HorusError(
+                "Ansible Vault group rotation requires either --password or --vault-id"
+            )
+        old_password = old_password or ansible_vault_password()
+
     results: list[tuple[str, str]] = []
     for entry in entries:
         try:
@@ -144,6 +161,7 @@ def rotate_group(
                 recipients=recipients,
                 old_password=old_password,
                 new_password=new_password,
+                new_vault_id=new_vault_id,
                 new_identity=new_identity,
             )
         except (HorusError, OSError) as error:

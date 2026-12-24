@@ -4,7 +4,9 @@ import os
 import stat
 from pathlib import Path
 
-from horus.errors import SecurityError
+import click
+
+from horus.errors import HorusError, SecurityError
 
 
 def age_environment(project_root: Path) -> dict[str, str]:
@@ -33,3 +35,55 @@ def age_environment(project_root: Path) -> dict[str, str]:
             )
         environment["SOPS_AGE_KEY_FILE"] = str(path)
     return environment
+
+
+def _read_ansible_vault_password_file(variable: str, value: str) -> str:
+    path = Path(value).expanduser()
+    try:
+        if not path.is_file():
+            raise OSError("not a regular file")
+        password = path.read_text(encoding="utf-8").rstrip("\r\n")
+    except (OSError, UnicodeError) as error:
+        raise HorusError(
+            f"Unable to read the Ansible Vault password file from {variable}"
+        ) from error
+    if not password:
+        raise HorusError(f"The Ansible Vault password file from {variable} is empty")
+    return password
+
+
+def ansible_vault_password() -> str:
+    """Resolve an existing Ansible Vault password, prompting when none is configured."""
+    horus_password = os.environ.get("HORUS_ANSIBLE_VAULT_PASSWORD")
+    horus_password_file = os.environ.get("HORUS_ANSIBLE_VAULT_PASSWORD_FILE")
+    ansible_password = os.environ.get("ANSIBLE_VAULT_PASSWORD")
+    ansible_password_file = os.environ.get("ANSIBLE_VAULT_PASSWORD_FILE")
+
+    has_horus_credential = bool(horus_password or horus_password_file)
+    has_ansible_credential = bool(ansible_password or ansible_password_file)
+    if has_horus_credential and has_ansible_credential:
+        click.echo(
+            "Both HORUS_ANSIBLE_VAULT_* and ANSIBLE_VAULT_* credentials are set; "
+            "using the HORUS_ prefixed credentials."
+        )
+
+    if horus_password:
+        return horus_password
+    if horus_password_file:
+        return _read_ansible_vault_password_file(
+            "HORUS_ANSIBLE_VAULT_PASSWORD_FILE", horus_password_file
+        )
+    if ansible_password:
+        return ansible_password
+    if ansible_password_file:
+        return _read_ansible_vault_password_file(
+            "ANSIBLE_VAULT_PASSWORD_FILE", ansible_password_file
+        )
+    return click.prompt("Ansible Vault password", hide_input=True)
+
+
+def prompt_new_ansible_vault_password() -> str:
+    """Prompt for a new password without consulting existing-password environment settings."""
+    return click.prompt(
+        "New Ansible Vault password", hide_input=True, confirmation_prompt=True
+    )

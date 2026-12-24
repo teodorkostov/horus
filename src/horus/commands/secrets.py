@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from horus.errors import HorusError
@@ -11,7 +10,7 @@ from horus.operations.secrets import generate_secret, update_structured_secret
 from horus.operations.sops import sops_decrypt, sops_encrypt
 from horus.operations.temporary import TemporaryWorkspace
 from horus.operations.transactions import replace_encrypted_file_and_manifest
-from horus.utils.credentials import age_environment
+from horus.utils.credentials import age_environment, ansible_vault_password
 
 
 def _entry_for(root: Path, relative_path: str) -> FileEntry:
@@ -30,7 +29,6 @@ def set_secret(root: Path, relative_path: str, secret_path: str, value: str) -> 
     if root.resolve() not in source.parents:
         raise HorusError("Secret file must remain inside the project directory")
     entry = _entry_for(root, relative_path)
-    password = os.environ.get("HORUS_ANSIBLE_VAULT_PASSWORD")
     with TemporaryWorkspace() as workspace:
         if entry.encryption.tool == "sops":
             if entry.encryption.provider != "age":
@@ -59,8 +57,7 @@ def set_secret(root: Path, relative_path: str, secret_path: str, value: str) -> 
             if sops_decrypt(staged, env=environment) != updated:
                 raise HorusError("SOPS secret update verification failed")
         elif entry.encryption.tool == "ansible-vault":
-            if password is None:
-                raise HorusError("Ansible Vault password is required")
+            password = ansible_vault_password()
             plaintext = ansible_vault_decrypt(source, password, workspace)
             file_format = entry.encryption.format
             if file_format is None or file_format == "opaque":

@@ -96,8 +96,12 @@ def test_rotate_ansible_vault_compares_plaintext_before_and_after(
     entry = FileEntry("vault.yml", EncryptionInfo("ansible-vault", format="opaque"))
     source = _project(tmp_path, entry)
     decrypt_calls = iter([b"same plaintext", b"different plaintext"])
-    monkeypatch.setattr(rotation, "ansible_vault_decrypt", lambda *args: next(decrypt_calls))
-    monkeypatch.setattr(rotation, "ansible_vault_rekey", lambda *args: b"new-ciphertext")
+    monkeypatch.setattr(
+        rotation, "ansible_vault_decrypt", lambda *args, **kwargs: next(decrypt_calls)
+    )
+    monkeypatch.setattr(
+        rotation, "ansible_vault_rekey", lambda *args, **kwargs: b"new-ciphertext"
+    )
 
     with pytest.raises(HorusError, match="verification failed"):
         rotation.rotate_one(
@@ -109,8 +113,8 @@ def test_rotate_ansible_vault_compares_plaintext_before_and_after(
 def test_rotate_ansible_vault_rejects_missing_password(tmp_path: Path) -> None:
     entry = FileEntry("vault.yml", EncryptionInfo("ansible-vault", format="opaque"))
     _project(tmp_path, entry)
-    with pytest.raises(HorusError, match="passwords are required"):
-        rotation.rotate_one(tmp_path, entry.path)
+    with pytest.raises(HorusError, match="either --password or --vault-id"):
+        rotation.rotate_one(tmp_path, entry.path, old_password="old")
 
 
 def test_rotate_one_rejects_symlinked_encrypted_file(tmp_path: Path) -> None:
@@ -122,3 +126,69 @@ def test_rotate_one_rejects_symlinked_encrypted_file(tmp_path: Path) -> None:
     source.symlink_to(target)
     with pytest.raises(HorusError, match="must not be symlinks"):
         rotation.rotate_one(tmp_path, entry.path)
+
+
+def test_rotate_ansible_vault_with_existing_vault_id_verifies_with_that_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entry = FileEntry("vault.yml", EncryptionInfo("ansible-vault", format="opaque"))
+    source = _project(tmp_path, entry)
+    decrypted = iter([b"same plaintext", b"same plaintext"])
+    decrypt_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    rekey_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def fake_decrypt(*args, **kwargs):
+        decrypt_calls.append((args, kwargs))
+        return next(decrypted)
+
+    def fake_rekey(*args, **kwargs):
+        rekey_calls.append((args, kwargs))
+        return b"new-ciphertext"
+
+    monkeypatch.setattr(rotation, "ansible_vault_decrypt", fake_decrypt)
+    monkeypatch.setattr(rotation, "ansible_vault_rekey", fake_rekey)
+
+    rotation.rotate_one(
+        tmp_path,
+        entry.path,
+        old_password="old",
+        new_vault_id="production@/vault/password-client",
+    )
+
+    assert source.read_bytes() == b"new-ciphertext"
+    assert rekey_calls[0][1]["new_vault_id"] == "production@/vault/password-client"
+    assert decrypt_calls[1][0][1] is None
+    assert decrypt_calls[1][1]["vault_id"] == "production@/vault/password-client"
+
+
+def test_rotate_group_resolves_existing_password_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    first = FileEntry("one.vault", EncryptionInfo("ansible-vault"), groups=("production",))
+    second = FileEntry("two.vault", EncryptionInfo("ansible-vault"), groups=("production",))
+    _project(tmp_path, first)
+    second_path = tmp_path / second.path
+    second_path.write_bytes(b"old-ciphertext")
+    manifest_path = tmp_path / "secrets" / "manifest.yaml"
+    manifest_path.write_text(dump_manifest(Manifest("project", (first, second))))
+    password_calls = 0
+    rotate_calls: list[dict[str, object]] = []
+
+    def password():
+        nonlocal password_calls
+        password_calls += 1
+        return "old"
+
+    def rotate(root, path, **kwargs):
+        rotate_calls.append(kwargs)
+
+    monkeypatch.setattr(rotation, "ansible_vault_password", password)
+    monkeypatch.setattr(rotation, "rotate_one", rotate)
+
+    result = rotation.rotate_group(
+        tmp_path, "production", new_password="new"
+    )
+
+    assert result == [("one.vault", "OK"), ("two.vault", "OK")]
+    assert password_calls == 1
+    assert all(call["old_password"] == "old" for call in rotate_calls)
