@@ -7,6 +7,7 @@ import pytest
 from horus.errors import HorusError, ProcessError, SecurityError
 from horus.operations import sops
 from horus.operations.temporary import TemporaryWorkspace
+from horus.utils.processes import ProcessEnvironment
 
 
 def test_sops_encrypt_builds_age_arguments(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -42,7 +43,7 @@ def test_sops_format_for_path_rejects_unknown_format(tmp_path: Path) -> None:
 
 
 def test_age_validate_recipients_deduplicates_and_rejects_empty() -> None:
-    assert sops.age_validate_recipients(["age1abc", "age1abc"]) == ("age1abc",)
+    assert sops.age_validate_recipients(["age1abc", "age1abc"]) == ["age1abc"]
     with pytest.raises(HorusError):
         sops.age_validate_recipients([])
 
@@ -125,7 +126,7 @@ def test_age_rotate_sops_file_reencrypts_and_verifies(
 ) -> None:
     decrypt_calls = iter([b"password: value\n", b"password: value\n"])
     encrypted_recipients: list[tuple[str, ...]] = []
-    verification_env = {"SOPS_AGE_KEY_FILE": "/outside/new.age"}
+    verification_env = ProcessEnvironment({"SOPS_AGE_KEY_FILE": "/outside/new.age"}, set())
     seen_envs: list[object] = []
     monkeypatch.setattr(
         sops, "sops_decrypt", lambda path, env=None: seen_envs.append(env) or next(decrypt_calls)
@@ -139,14 +140,16 @@ def test_age_rotate_sops_file_reencrypts_and_verifies(
     with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
         ciphertext = sops.age_rotate_sops_file(
             tmp_path / "config.sops.yaml",
-            ("age1new",),
+            ["age1new"],
             workspace,
-            env={"SOPS_AGE_KEY": "old-private"},
+            env=ProcessEnvironment({"SOPS_AGE_KEY": "old-private"}, set()),
             verification_env=verification_env,
         )
     assert ciphertext == b"ciphertext"
     assert encrypted_recipients == [("age1new",)]
-    assert seen_envs == [{"SOPS_AGE_KEY": "old-private"}, verification_env]
+    assert seen_envs == [
+        ProcessEnvironment({"SOPS_AGE_KEY": "old-private"}, set()), verification_env
+    ]
 
 
 def test_age_rotate_sops_file_rejects_verification_mismatch(
@@ -158,5 +161,5 @@ def test_age_rotate_sops_file_rejects_verification_mismatch(
     with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
         with pytest.raises(HorusError, match="verification failed"):
             sops.age_rotate_sops_file(
-                tmp_path / "config.sops.yaml", ("age1new",), workspace
+                tmp_path / "config.sops.yaml", ["age1new"], workspace
             )

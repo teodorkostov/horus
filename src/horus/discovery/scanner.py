@@ -10,7 +10,7 @@ from horus.manifest.models import FileEntry, Manifest
 DEFAULT_EXCLUSIONS = {".git", ".venv", "venv", "__pycache__", "node_modules"}
 
 
-def scan_files(root: Path, exclusions: set[str] | None = None) -> tuple[FileEntry, ...]:
+def scan_files(root: Path, exclusions: set[str] | None = None) -> list[FileEntry]:
     excluded = DEFAULT_EXCLUSIONS | (exclusions or set())
     found: list[FileEntry] = []
 
@@ -31,13 +31,13 @@ def scan_files(root: Path, exclusions: set[str] | None = None) -> tuple[FileEntr
             if encryption is not None:
                 found.append(FileEntry(path=relative, encryption=encryption))
 
-    return tuple(sorted(found, key=lambda entry: entry.path))
+    return sorted(found, key=lambda entry: entry.path)
 
 
 def build_manifest(root: Path, existing: Manifest | None = None) -> Manifest:
     entries = scan_files(root)
     old_entries = {entry.path: entry for entry in existing.files} if existing else {}
-    preserved = tuple(
+    preserved = [
         FileEntry(
             path=entry.path,
             encryption=entry.encryption,
@@ -45,5 +45,5 @@ def build_manifest(root: Path, existing: Manifest | None = None) -> Manifest:
             tags=old_entries[entry.path].tags if entry.path in old_entries else (),
         )
         for entry in entries
-    )
+    ]
     return Manifest(project_id=existing.project_id if existing else str(uuid4()), files=preserved)

@@ -32,7 +32,9 @@ def test_age_identity_file_requires_restrictive_permissions(tmp_path: Path, monk
 
 def test_age_environment_preserves_user_identity_string(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SOPS_AGE_KEY", "AGE-SECRET-KEY-example")
-    assert age_environment(tmp_path) == {"SOPS_AGE_KEY": "AGE-SECRET-KEY-example"}
+    environment = age_environment(tmp_path)
+    assert environment.values == {"SOPS_AGE_KEY": "AGE-SECRET-KEY-example"}
+    assert environment.unset == set()
 
 
 def test_age_identity_symlink_inside_project_is_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

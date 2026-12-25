@@ -34,8 +34,8 @@ def test_add_identity_delegates_to_shared_rotation(monkeypatch, tmp_path: Path) 
     assert identity.add_identity(tmp_path, "config.sops.yaml", identity_file) == "age1new"
     assert calls == {
         "root": tmp_path,
-        "path": "config.sops.yaml",
-        "recipients": ("age1old", "age1new"),
+        "path": FileEntry("config.sops.yaml", EncryptionInfo("sops", "age", "yaml", ("age1old",))),
+        "recipients": ["age1old", "age1new"],
         "new_identity": identity_file,
     }
 
@@ -54,8 +54,11 @@ def test_remove_identity_delegates_to_shared_rotation(monkeypatch, tmp_path: Pat
     assert identity.remove_identity(tmp_path, "config.sops.yaml", identity_file) == "age1old"
     assert calls == {
         "root": tmp_path,
-        "path": "config.sops.yaml",
-        "recipients": ("age1new",),
+        "path": FileEntry(
+            "config.sops.yaml",
+            EncryptionInfo("sops", "age", "yaml", ("age1old", "age1new")),
+        ),
+        "recipients": ["age1new"],
         "new_identity": None,
     }
 

@@ -1,38 +1,48 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from horus.errors import SecurityError
 from horus.operations.temporary import TemporaryWorkspace
-from horus.utils.processes import run_checked_command
+from horus.utils.processes import ProcessEnvironment, run_checked_command
+
+
+@dataclass(frozen=True, slots=True)
+class AnsibleVaultRotationArguments:
+    decrypt: list[str]
+    rekey: list[str]
+    verify: list[str]
 
 
 # Horus resolves this setting and passes its selected credential explicitly.
 # Leaving it set makes Ansible load the same default vault ID a second time.
-_ANSIBLE_VAULT_ENV = {"ANSIBLE_VAULT_PASSWORD_FILE": None}
+_ANSIBLE_VAULT_ENV = ProcessEnvironment({}, {"ANSIBLE_VAULT_PASSWORD_FILE"})
 
 
 def ansible_vault_decrypt(
     path: Path,
-    password: str | None,
+    password: str,
     workspace: TemporaryWorkspace,
-    *,
-    vault_id: str | None = None,
 ) -> bytes:
-    if (password is None) == (vault_id is None):
-        raise SecurityError("Provide either an Ansible Vault password or a vault ID")
     suffix = uuid.uuid4().hex
-    command = ["ansible-vault", "decrypt"]
-    if vault_id is not None:
-        command.extend(["--vault-id", vault_id])
-    else:
-        if password is None:
-            raise SecurityError("Ansible Vault password is missing")
-        password_file = workspace.create_file(
-            f"vault-password-{suffix}", password.encode()
-        )
-        command.extend(["--vault-password-file", str(password_file)])
+    password_file = workspace.create_file(
+        f"vault-password-{suffix}", password.encode()
+    )
+    return ansible_vault_decrypt_with_args(
+        path, ["--vault-password-file", str(password_file)], workspace
+    )
+
+
+def ansible_vault_decrypt_with_args(
+    path: Path,
+    arguments: list[str],
+    workspace: TemporaryWorkspace,
+) -> bytes:
+    """Decrypt using already-prepared Ansible Vault CLI arguments."""
+    suffix = uuid.uuid4().hex
+    command = ["ansible-vault", "decrypt", *arguments]
     output = workspace.path / f"vault-plaintext-{suffix}" if workspace.path else None
     if output is None:
         raise SecurityError("Temporary workspace is not active")
@@ -62,29 +72,11 @@ def ansible_vault_encrypt(
 
 def ansible_vault_rekey(
     path: Path,
-    old_password: str,
+    arguments: list[str],
     workspace: TemporaryWorkspace,
-    *,
-    new_password: str | None = None,
-    new_vault_id: str | None = None,
 ) -> bytes:
-    if (new_password is None) == (new_vault_id is None):
-        raise SecurityError("Provide either a new Ansible Vault password or a target vault ID")
     suffix = uuid.uuid4().hex
-    old_file = workspace.create_file(f"vault-old-password-{suffix}", old_password.encode())
     staged = workspace.create_file(f"rekeyed-vault-{suffix}", path.read_bytes())
-    command = [
-        "ansible-vault", "rekey", "--vault-password-file", str(old_file)
-    ]
-    if new_vault_id is not None:
-        command.extend(["--new-vault-id", new_vault_id])
-    else:
-        if new_password is None:
-            raise SecurityError("New Ansible Vault password is missing")
-        new_file = workspace.create_file(
-            f"vault-new-password-{suffix}", new_password.encode()
-        )
-        command.extend(["--new-vault-password-file", str(new_file)])
-    command.append(str(staged))
+    command = ["ansible-vault", "rekey", *arguments, str(staged)]
     run_checked_command(command, env=_ANSIBLE_VAULT_ENV)
     return staged.read_bytes()

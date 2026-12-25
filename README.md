@@ -191,7 +191,7 @@ horus rotate file ansible/group_vars/production/vault.yml \
   --vault-id production@"$HOME/.config/ansible/production-password-client"
 ```
 
-The old password is resolved from the environment variables/password files above, or prompted for when none is configured. Horus never reads a new password from an environment variable. Group rotation supports the same `--password` and `--vault-id` choices and uses the selected new credential for each Ansible Vault file in the group.
+The old password is resolved from the environment variables/password files above, or prompted for when none is configured. Horus never reads a new password from an environment variable. Named-group rotation requires either `--password` or `--vault-id`; the reserved `all` meta-group instead reuses the configured password by default.
 
 ## Rotate a manifest group
 
@@ -202,6 +202,14 @@ horus rotate group production \
   --recipient age1newpublicrecipient \
   --new-identity "$HOME/.config/horus/production-new.age"
 ```
+
+The reserved meta-group `all` rotates every file registered in the manifest, including files without an assigned group:
+
+```bash
+horus rotate group all
+```
+
+For SOPS files, Horus rotates the data key while retaining the recipients recorded in the manifest. For Ansible Vault files, it rekeys with the currently configured Ansible Vault password as both the existing and new password. The appropriate Ansible Vault password and SOPS age identity must be available through the configured environment variables/password files. Use `--password` to set a new Ansible Vault password or `--vault-id LABEL@SOURCE` to use an existing target vault identity instead.
 
 Each file is processed independently and the command reports `OK` or `FAILED` for every file. A failed file retains its original ciphertext; successful files remain successfully rotated.
 

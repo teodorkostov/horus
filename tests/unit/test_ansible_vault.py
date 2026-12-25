@@ -4,6 +4,7 @@ from pathlib import Path
 
 from horus.operations import ansible_vault
 from horus.operations.temporary import TemporaryWorkspace
+from horus.utils.processes import ProcessEnvironment
 
 
 def test_ansible_vault_decrypt_uses_private_temp_files(monkeypatch, tmp_path: Path) -> None:
@@ -25,7 +26,7 @@ def test_ansible_vault_decrypt_uses_private_temp_files(monkeypatch, tmp_path: Pa
         password_path = Path(command[command.index("--vault-password-file") + 1])
         assert password_path.parent == workspace.path
         assert password_path.stat().st_mode & 0o777 == 0o600
-        assert options["env"] == {"ANSIBLE_VAULT_PASSWORD_FILE": None}
+        assert options["env"] == ProcessEnvironment({}, {"ANSIBLE_VAULT_PASSWORD_FILE"})
 
 
 def test_ansible_vault_rekey_uses_ciphertext_copy_in_tmpfs(
@@ -44,13 +45,18 @@ def test_ansible_vault_rekey_uses_ciphertext_copy_in_tmpfs(
     monkeypatch.setattr(ansible_vault, "run_checked_command", fake_run)
     with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
         result = ansible_vault.ansible_vault_rekey(
-            source, "old", workspace, new_password="new"
+            source,
+            [
+                "--vault-password-file", "/dev/shm/old",
+                "--new-vault-password-file", "/dev/shm/new",
+            ],
+            workspace,
         )
         assert result.endswith(b"newciphertext")
         assert source.read_bytes().endswith(b"oldciphertext")
         command, options = captured[0]
         assert "--output" not in command
-        assert options["env"] == {"ANSIBLE_VAULT_PASSWORD_FILE": None}
+        assert options["env"] == ProcessEnvironment({}, {"ANSIBLE_VAULT_PASSWORD_FILE"})
         assert Path(command[-1]).parent == workspace.path
 
 
@@ -93,7 +99,7 @@ def test_ansible_vault_encrypt_ignores_environment_password_file(
 
     command, options = captured[0]
     assert "--vault-password-file" in command
-    assert options["env"] == {"ANSIBLE_VAULT_PASSWORD_FILE": None}
+    assert options["env"] == ProcessEnvironment({}, {"ANSIBLE_VAULT_PASSWORD_FILE"})
 
 
 def test_ansible_vault_rekey_uses_existing_target_vault_id(monkeypatch, tmp_path: Path) -> None:
@@ -111,7 +117,12 @@ def test_ansible_vault_rekey_uses_existing_target_vault_id(monkeypatch, tmp_path
     monkeypatch.setattr(ansible_vault, "run_checked_command", fake_run)
     with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
         result = ansible_vault.ansible_vault_rekey(
-            source, "old", workspace, new_vault_id="production@/vault/password-client"
+            source,
+            [
+                "--vault-password-file", "/dev/shm/old",
+                "--new-vault-id", "production@/vault/password-client",
+            ],
+            workspace,
         )
 
     assert b"production" in result
@@ -122,7 +133,9 @@ def test_ansible_vault_rekey_uses_existing_target_vault_id(monkeypatch, tmp_path
     assert "--new-vault-password-file" not in command
 
 
-def test_ansible_vault_decrypt_supports_vault_id(monkeypatch, tmp_path: Path) -> None:
+def test_ansible_vault_decrypt_passes_prepared_vault_id_arguments(
+    monkeypatch, tmp_path: Path
+) -> None:
     captured: list[list[str]] = []
 
     def fake_run(arguments, **kwargs):
@@ -132,11 +145,10 @@ def test_ansible_vault_decrypt_supports_vault_id(monkeypatch, tmp_path: Path) ->
 
     monkeypatch.setattr(ansible_vault, "run_checked_command", fake_run)
     with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
-        result = ansible_vault.ansible_vault_decrypt(
+        result = ansible_vault.ansible_vault_decrypt_with_args(
             tmp_path / "vault.yml",
-            None,
+            ["--vault-id", "production@/vault/password-client"],
             workspace,
-            vault_id="production@/vault/password-client",
         )
 
     assert result == b"secret: value\n"

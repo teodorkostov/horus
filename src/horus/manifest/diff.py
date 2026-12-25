@@ -4,10 +4,16 @@ from horus.manifest.models import FileEntry, Manifest
 
 
 @dataclass(frozen=True, slots=True)
+class ChangedFile:
+    previous: FileEntry
+    current: FileEntry
+
+
+@dataclass(frozen=True, slots=True)
 class ManifestDiff:
-    added: tuple[FileEntry, ...]
-    removed: tuple[FileEntry, ...]
-    changed: tuple[tuple[FileEntry, FileEntry], ...]
+    added: list[FileEntry]
+    removed: list[FileEntry]
+    changed: list[ChangedFile]
 
     @property
     def is_empty(self) -> bool:
@@ -19,21 +25,24 @@ class ManifestDiff:
             lines.append(f"+ {entry.path} ({_description(entry)})")
         for entry in self.removed:
             lines.append(f"- {entry.path} ({_description(entry)})")
-        for old, new in self.changed:
-            lines.append(f"~ {old.path}: {_description(old)} -> {_description(new)}")
+        for change in self.changed:
+            lines.append(
+                f"~ {change.previous.path}: {_description(change.previous)} -> "
+                f"{_description(change.current)}"
+            )
         return "\n".join(lines) if lines else "No manifest changes."
 
 
 def compare_manifests(old: Manifest, new: Manifest) -> ManifestDiff:
     old_files = {entry.path: entry for entry in old.files}
     new_files = {entry.path: entry for entry in new.files}
-    added = tuple(new_files[path] for path in sorted(new_files.keys() - old_files.keys()))
-    removed = tuple(old_files[path] for path in sorted(old_files.keys() - new_files.keys()))
-    changed = tuple(
-        (old_files[path], new_files[path])
+    added = [new_files[path] for path in sorted(new_files.keys() - old_files.keys())]
+    removed = [old_files[path] for path in sorted(old_files.keys() - new_files.keys())]
+    changed = [
+        ChangedFile(old_files[path], new_files[path])
         for path in sorted(old_files.keys() & new_files.keys())
         if old_files[path] != new_files[path]
-    )
+    ]
     return ManifestDiff(added, removed, changed)
 
 

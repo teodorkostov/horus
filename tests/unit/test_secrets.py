@@ -7,7 +7,8 @@ from horus.operations.secrets import generate_secret, parse_secret_path, set_sec
 
 
 def test_parse_jq_style_path() -> None:
-    assert parse_secret_path('.service.accounts[2]."api-token"') == ["service", "accounts", 2, "api-token"]
+    path = parse_secret_path('.service.accounts[2]."api-token"')
+    assert [segment.value for segment in path.segments] == ["service", "accounts", 2, "api-token"]
 
 
 @pytest.mark.parametrize("expression", ["", "service.password", ".", ".foo.", ".foo[bar]", ".foo["])

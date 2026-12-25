@@ -24,7 +24,7 @@ def replace_encrypted_file_and_manifest(
     old_entries[updated_entry.path] = updated_entry
     updated_manifest = type(manifest)(
         project_id=manifest.project_id,
-        files=tuple(old_entries.values()),
+        files=list(old_entries.values()),
         schema_version=manifest.schema_version,
     )
     try:

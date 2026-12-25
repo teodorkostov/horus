@@ -7,15 +7,18 @@ import click
 from horus import __version__
 from horus.commands.doctor import inspect_environment
 from horus.commands.files import encrypt_and_register
-from horus.commands.init import initialize_project
 from horus.commands.identity import add_identity, remove_identity
+from horus.commands.init import initialize_project
 from horus.commands.rotation import rotate_group, rotate_one
 from horus.commands.scan import scan_project
 from horus.commands.secrets import roll_secret, set_secret
 from horus.errors import HorusError
 from horus.manifest import load_manifest
+from horus.manifest.models import FileEntry
+from horus.operations.ansible_vault import AnsibleVaultRotationArguments
 from horus.operations.secrets import parse_secret_path
 from horus.operations.sops import age_create_identity, age_validate_recipients
+from horus.operations.temporary import TemporaryWorkspace
 from horus.utils.credentials import ansible_vault_password, prompt_new_ansible_vault_password
 
 
@@ -24,6 +27,78 @@ def _validate_secret_path(value: str) -> None:
         parse_secret_path(value)
     except HorusError as error:
         raise click.ClickException(f"Invalid value for '--path': {error}") from error
+
+
+def _validate_rotation_options(
+    entries: list[FileEntry],
+    use_password: bool,
+    new_vault_id: str | None,
+    *,
+    allow_existing_password: bool,
+) -> bool:
+    has_vault_files = any(entry.encryption.tool == "ansible-vault" for entry in entries)
+    if use_password and new_vault_id is not None:
+        raise HorusError("Ansible Vault rotation accepts only one of --password or --vault-id")
+    if has_vault_files:
+        if not allow_existing_password and not use_password and new_vault_id is None:
+            raise HorusError(
+                "Ansible Vault rotation requires exactly one of --password or --vault-id"
+            )
+        if new_vault_id is not None and (
+            "@" not in new_vault_id or not all(new_vault_id.split("@", 1))
+        ):
+            raise HorusError("--vault-id must use Ansible's LABEL@SOURCE format")
+    elif use_password or new_vault_id is not None:
+        raise HorusError(
+            "--password and --vault-id are only valid when rotating Ansible Vault files"
+        )
+    return has_vault_files
+
+
+def _validate_sops_rotation_options(
+    entries: list[FileEntry],
+    recipients: list[str],
+    new_identity: Path | None,
+) -> None:
+    has_sops_files = any(entry.encryption.tool == "sops" for entry in entries)
+    if not has_sops_files and (recipients or new_identity is not None):
+        raise HorusError("--recipient and --new-identity are only valid when rotating SOPS files")
+
+
+def _ansible_vault_rotation_args(
+    has_vault_files: bool,
+    use_password: bool,
+    new_vault_id: str | None,
+    workspace: TemporaryWorkspace,
+) -> AnsibleVaultRotationArguments:
+    if not has_vault_files:
+        return AnsibleVaultRotationArguments([], [], [])
+
+    old_password = ansible_vault_password()
+    old_password_file = workspace.create_file(
+        "vault-rotation-old-password", old_password.encode()
+    )
+    old_decrypt_args = ["--vault-password-file", str(old_password_file)]
+
+    if use_password:
+        new_password = prompt_new_ansible_vault_password()
+        new_password_file = workspace.create_file(
+            "vault-rotation-new-password", new_password.encode()
+        )
+        rekey_args = [
+            *old_decrypt_args, "--new-vault-password-file", str(new_password_file)
+        ]
+        verify_args = ["--vault-password-file", str(new_password_file)]
+    elif new_vault_id is not None:
+        rekey_args = [*old_decrypt_args, "--new-vault-id", new_vault_id]
+        verify_args = ["--vault-id", new_vault_id]
+    else:
+        rekey_args = [
+            *old_decrypt_args, "--new-vault-password-file", str(old_password_file)
+        ]
+        verify_args = old_decrypt_args
+
+    return AnsibleVaultRotationArguments(old_decrypt_args, rekey_args, verify_args)
 
 
 @click.group()
@@ -76,12 +151,12 @@ def scan_command(context: click.Context, accept: bool) -> None:
         )
 
     try:
-        diff, written = scan_project(root, approval=approve)
+        result = scan_project(root, approval=approve)
     except (OSError, HorusError) as error:
         raise click.ClickException(str(error)) from error
-    if not written:
-        if diff == "No manifest changes.":
-            click.echo(diff)
+    if not result.written:
+        if result.diff == "No manifest changes.":
+            click.echo(result.diff)
         else:
             click.echo("Manifest unchanged.")
         return
@@ -106,7 +181,8 @@ def files_command(context: click.Context) -> None:
 def doctor_command() -> None:
     """Check external tools and secure temporary storage."""
     failures = 0
-    for name, available, detail in inspect_environment():
+    for check in inspect_environment():
+        name, available, detail = check.name, check.available, check.detail
         status = "OK" if available else "MISSING"
         click.echo(f"{status:7} {name}: {detail}")
         if not available:
@@ -138,7 +214,7 @@ def encrypt_command(
     recipients: tuple[str, ...],
 ) -> None:
     try:
-        selected = age_validate_recipients(recipients) if recipients else ()
+        selected = age_validate_recipients(list(recipients)) if recipients else []
         encrypt_and_register(
             context.obj["root"], source_path, destination_path, tool=tool, recipients=selected
         )
@@ -265,41 +341,32 @@ def rotate_group_command() -> None:
 def rotate_file_command(
     context: click.Context,
     file_path: str,
-    recipients: tuple[str, ...],
+    recipients: list[str],
     new_identity: Path | None,
     use_password: bool,
     new_vault_id: str | None,
 ) -> None:
     try:
-        selected = age_validate_recipients(recipients) if recipients else None
+        selected = age_validate_recipients(list(recipients)) if recipients else None
         manifest = load_manifest(context.obj["root"] / "secrets" / "manifest.yaml")
         entry = next((item for item in manifest.files if item.path == file_path), None)
         if entry is None:
             raise HorusError(f"File is not registered in the Horus manifest: {file_path}")
-        old_password = new_password = None
-        if entry.encryption.tool == "ansible-vault":
-            if use_password == (new_vault_id is not None):
-                raise HorusError(
-                    "Ansible Vault rotation requires exactly one of --password or --vault-id"
-                )
-            if new_vault_id is not None and (
-                "@" not in new_vault_id or not all(new_vault_id.split("@", 1))
-            ):
-                raise HorusError("--vault-id must use Ansible's LABEL@SOURCE format")
-            old_password = ansible_vault_password()
-            if use_password:
-                new_password = prompt_new_ansible_vault_password()
-        elif use_password or new_vault_id is not None:
-            raise HorusError("--password and --vault-id are only valid for Ansible Vault files")
-        rotate_one(
-            context.obj["root"],
-            file_path,
-            recipients=selected,
-            old_password=old_password,
-            new_password=new_password,
-            new_vault_id=new_vault_id,
-            new_identity=new_identity,
+        _validate_sops_rotation_options([entry], list(recipients), new_identity)
+        has_vault_files = _validate_rotation_options(
+            [entry], use_password, new_vault_id, allow_existing_password=False
         )
+        with TemporaryWorkspace() as workspace:
+            arguments = _ansible_vault_rotation_args(
+                has_vault_files, use_password, new_vault_id, workspace
+            )
+            rotate_one(
+                context.obj["root"],
+                entry,
+                recipients=list(selected) if selected else None,
+                new_identity=new_identity,
+                ansible_vault_arguments=arguments,
+            )
     except (OSError, HorusError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Encryption rotated: {file_path}")
@@ -326,52 +393,40 @@ def rotate_group_cli(
     use_password: bool,
     new_vault_id: str | None,
 ) -> None:
+    """Rotate a manifest group, or every registered file with the reserved group 'all'."""
     try:
-        selected = age_validate_recipients(recipients) if recipients else None
+        selected = age_validate_recipients(list(recipients)) if recipients else None
         manifest = load_manifest(context.obj["root"] / "secrets" / "manifest.yaml")
-        entries = [item for item in manifest.files if group_name in item.groups]
+        is_all = group_name == "all"
+        entries = [item for item in manifest.files if is_all or group_name in item.groups]
         if not entries:
+            if is_all:
+                raise HorusError("No files are registered in the Horus manifest")
             raise HorusError(f"No manifest files belong to group: {group_name}")
-        has_vault_files = any(item.encryption.tool == "ansible-vault" for item in entries)
-        if has_vault_files:
-            if use_password == (new_vault_id is not None):
-                raise HorusError(
-                    "Ansible Vault group rotation requires exactly one of --password or --vault-id"
-                )
-            if new_vault_id is not None and (
-                "@" not in new_vault_id or not all(new_vault_id.split("@", 1))
-            ):
-                raise HorusError("--vault-id must use Ansible's LABEL@SOURCE format")
-        elif use_password or new_vault_id is not None:
-            raise HorusError(
-                "--password and --vault-id are only valid for groups containing Ansible Vault files"
-            )
+        _validate_sops_rotation_options(entries, list(recipients), new_identity)
+        has_vault_files = _validate_rotation_options(
+            entries, use_password, new_vault_id, allow_existing_password=is_all
+        )
         click.echo("Files selected for rotation:")
         for entry in entries:
             click.echo(f"  {entry.path} ({entry.encryption.tool})")
         if not click.confirm("Rotate encryption for these files?", default=False):
             click.echo("Rotation cancelled.")
             return
-        old_password = new_password = None
-        if has_vault_files:
-            old_password = ansible_vault_password()
-            if use_password:
-                new_password = prompt_new_ansible_vault_password()
-        results = rotate_group(
-            context.obj["root"],
-            group_name,
-            recipients=selected,
-            old_password=old_password,
-            new_password=new_password,
-            new_vault_id=new_vault_id,
-            new_identity=new_identity,
-        )
+        with TemporaryWorkspace() as workspace:
+            arguments = _ansible_vault_rotation_args(
+                has_vault_files, use_password, new_vault_id, workspace
+            )
+            rotate_group(
+                context.obj["root"],
+                entries,
+                recipients=list(selected) if selected else None,
+                new_identity=new_identity,
+                ansible_vault_arguments=arguments,
+            )
     except (OSError, HorusError) as error:
         raise click.ClickException(str(error)) from error
-    for path, status in results:
-        click.echo(f"{status:8} {path}")
-    if any(status != "OK" for _, status in results):
-        raise click.ClickException("One or more group rotations failed")
+    click.echo(f"Rotated {len(entries)} file(s).")
 
 
 def main() -> None:

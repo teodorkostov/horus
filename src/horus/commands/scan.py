@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from horus.discovery.scanner import build_manifest
@@ -12,12 +13,18 @@ from horus.operations.temporary import TemporaryWorkspace
 Approval = bool | Callable[[str], bool]
 
 
+@dataclass(frozen=True, slots=True)
+class ScanResult:
+    diff: str
+    written: bool
+
+
 def scan_project(
     root: Path,
     *,
     approval: Approval = False,
     workspace: TemporaryWorkspace | None = None,
-) -> tuple[str, bool]:
+) -> ScanResult:
     root = root.resolve(strict=True)
     secrets_dir = root / "secrets"
     manifest_path = secrets_dir / "manifest.yaml"
@@ -29,7 +36,7 @@ def scan_project(
     diff = compare_manifests(existing, candidate) if existing else None
     rendered_diff = diff.render() if diff else _render_initial_manifest(candidate)
     if diff is not None and diff.is_empty:
-        return rendered_diff, False
+        return ScanResult(rendered_diff, False)
 
     temporary_workspace = workspace or TemporaryWorkspace()
     with temporary_workspace as temporary:
@@ -37,9 +44,9 @@ def scan_project(
         temporary.create_file("manifest.diff", rendered_diff.encode("utf-8"))
         approved = approval(rendered_diff) if callable(approval) else approval
         if not approved:
-            return rendered_diff, False
+            return ScanResult(rendered_diff, False)
         atomic_write(manifest_path, dump_manifest(candidate).encode("utf-8"))
-    return rendered_diff, True
+    return ScanResult(rendered_diff, True)
 
 
 def _render_initial_manifest(candidate) -> str:

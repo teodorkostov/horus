@@ -39,7 +39,7 @@ def test_manifest_diff_reports_additions_removals_and_changes() -> None:
     diff = compare_manifests(old, new)
     assert [entry.path for entry in diff.added] == ["new.yaml"]
     assert [entry.path for entry in diff.removed] == []
-    assert [pair[0].path for pair in diff.changed] == ["old.yaml"]
+    assert [change.previous.path for change in diff.changed] == ["old.yaml"]
 
 
 def test_load_manifest_rejects_symlink(tmp_path):

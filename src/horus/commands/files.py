@@ -23,7 +23,7 @@ def encrypt_and_register(
     destination_relative: str,
     *,
     tool: str,
-    recipients: tuple[str, ...] = (),
+    recipients: list[str] | None = None,
 ) -> None:
     source_candidate = root / source_relative
     if source_candidate.is_symlink():
@@ -48,7 +48,7 @@ def encrypt_and_register(
     with TemporaryWorkspace() as workspace:
         workspace.create_file("encrypt-input", plaintext)
         if tool == "sops":
-            selected = age_validate_recipients(recipients)
+            selected = age_validate_recipients(recipients or [])
             age_env = age_environment(root)
             ciphertext = sops_encrypt(plaintext, destination, selected, env=age_env)
             staged = workspace.create_file(
@@ -75,7 +75,7 @@ def encrypt_and_register(
             raise HorusError(f"Unsupported encryption tool: {tool}")
         updated = Manifest(
             project_id=manifest.project_id,
-            files=manifest.files + (FileEntry(path=destination_relative, encryption=info),),
+            files=[*manifest.files, FileEntry(path=destination_relative, encryption=info)],
             schema_version=manifest.schema_version,
         )
         original_manifest = manifest_path.read_bytes()

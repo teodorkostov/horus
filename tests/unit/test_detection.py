@@ -23,7 +23,7 @@ def test_detect_sops_json_age_recipients(tmp_path: Path) -> None:
     assert result is not None
     assert result.tool == "sops"
     assert result.provider == "age"
-    assert result.recipients == ("age1abc",)
+    assert result.recipients == ["age1abc"]
     assert result.format == "json"
 
 

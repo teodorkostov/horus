@@ -4,7 +4,7 @@ import json
 import re
 import secrets
 import string
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -14,10 +14,28 @@ from horus.errors import HorusError
 from horus.operations.temporary import TemporaryWorkspace
 
 
-def parse_secret_path(expression: str) -> list[str | int | None]:
+@dataclass(frozen=True, slots=True)
+class PathSegment:
+    kind: str
+    value: str | int | None
+
+
+@dataclass(frozen=True, slots=True)
+class SecretPath:
+    expression: str
+    segments: list[PathSegment]
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredDocument:
+    document: Any
+    yaml_handler: Any
+
+
+def parse_secret_path(expression: str) -> SecretPath:
     if not expression.startswith("."):
         raise HorusError("Secret paths must use jq-style syntax and start with '.'")
-    tokens: list[str | int | None] = []
+    tokens: list[PathSegment] = []
     index = 0
     while index < len(expression):
         if expression[index] == ".":
@@ -38,7 +56,7 @@ def parse_secret_path(expression: str) -> list[str | int | None]:
                 if end >= len(expression):
                     raise HorusError(f"Invalid secret path: {expression}")
                 try:
-                    tokens.append(json.loads(expression[index : end + 1]))
+                    tokens.append(PathSegment("key", json.loads(expression[index : end + 1])))
                 except json.JSONDecodeError as error:
                     raise HorusError(f"Invalid quoted key in secret path: {expression}") from error
                 index = end + 1
@@ -53,7 +71,7 @@ def parse_secret_path(expression: str) -> list[str | int | None]:
                     raise HorusError(
                         f"Object keys containing special characters must be quoted: {key!r}"
                     )
-                tokens.append(key)
+                tokens.append(PathSegment("key", key))
                 index = end
         elif expression[index] == "[":
             end = expression.find("]", index)
@@ -61,9 +79,9 @@ def parse_secret_path(expression: str) -> list[str | int | None]:
                 raise HorusError(f"Invalid array index in secret path: {expression}")
             value = expression[index + 1 : end]
             if value == "":
-                tokens.append(None)
+                tokens.append(PathSegment("append", None))
             elif value.isdigit():
-                tokens.append(int(value))
+                tokens.append(PathSegment("index", int(value)))
             else:
                 raise HorusError("Only non-negative numeric array indexes are supported")
             index = end + 1
@@ -71,33 +89,37 @@ def parse_secret_path(expression: str) -> list[str | int | None]:
             raise HorusError(f"Invalid secret path: {expression}")
     if not tokens:
         raise HorusError("Secret path cannot refer to the document root")
-    return tokens
+    return SecretPath(expression, tokens)
 
 
-def _container_for(next_token: str | int | None) -> dict[str, Any] | list[Any]:
-    return [] if not isinstance(next_token, str) else {}
+def _container_for(next_token: PathSegment) -> dict[str, Any] | list[Any]:
+    return [] if next_token.kind != "key" else {}
 
 
 def set_secret_value(document: Any, expression: str, value: Any) -> None:
-    tokens = parse_secret_path(expression)
+    tokens = parse_secret_path(expression).segments
     current = document
 
     for position, token in enumerate(tokens[:-1]):
         next_token = tokens[position + 1]
-        if isinstance(token, str):
+        if token.kind == "key":
+            key = token.value
+            assert isinstance(key, str)
             if not isinstance(current, dict):
                 raise HorusError(f"Secret path has an incompatible container: {expression}")
-            if token not in current or current[token] is None:
-                current[token] = _container_for(next_token)
-            current = current[token]
-        elif isinstance(token, int):
+            if key not in current or current[key] is None:
+                current[key] = _container_for(next_token)
+            current = current[key]
+        elif token.kind == "index":
+            index = token.value
+            assert isinstance(index, int)
             if not isinstance(current, list):
                 raise HorusError(f"Secret path has an incompatible container: {expression}")
-            if token >= len(current):
-                current.extend([None] * (token + 1 - len(current)))
-            if current[token] is None:
-                current[token] = _container_for(next_token)
-            current = current[token]
+            if index >= len(current):
+                current.extend([None] * (index + 1 - len(current)))
+            if current[index] is None:
+                current[index] = _container_for(next_token)
+            current = current[index]
         else:
             if not isinstance(current, list):
                 raise HorusError(f"Secret path has an incompatible container: {expression}")
@@ -105,16 +127,20 @@ def set_secret_value(document: Any, expression: str, value: Any) -> None:
             current = current[-1]
 
     key = tokens[-1]
-    if isinstance(key, str):
+    if key.kind == "key":
+        key_value = key.value
+        assert isinstance(key_value, str)
         if not isinstance(current, dict):
             raise HorusError(f"Secret path has an incompatible container: {expression}")
-        current[key] = value
-    elif isinstance(key, int):
+        current[key_value] = value
+    elif key.kind == "index":
+        index = key.value
+        assert isinstance(index, int)
         if not isinstance(current, list):
             raise HorusError(f"Secret path has an incompatible container: {expression}")
-        if key >= len(current):
-            current.extend([None] * (key + 1 - len(current)))
-        current[key] = value
+        if index >= len(current):
+            current.extend([None] * (index + 1 - len(current)))
+        current[index] = value
     else:
         if not isinstance(current, list):
             raise HorusError(f"Secret path has an incompatible container: {expression}")
@@ -140,7 +166,7 @@ def generate_secret(kind: str = "password", length: int = 32) -> str:
     raise HorusError(f"Unsupported secret generation type: {kind}")
 
 
-def _load_structured(data: bytes, file_format: str) -> tuple[Any, Any]:
+def _load_structured(data: bytes, file_format: str) -> StructuredDocument:
     yaml = YAML(typ="rt")
     try:
         if file_format == "json":
@@ -149,10 +175,12 @@ def _load_structured(data: bytes, file_format: str) -> tuple[Any, Any]:
             document = yaml.load(data.decode("utf-8"))
     except (UnicodeError, ValueError, YAMLError) as error:
         raise HorusError(f"Cannot parse decrypted structured file: {error}") from error
-    return document, yaml
+    return StructuredDocument(document, yaml)
 
 
-def _dump_structured(document: Any, yaml: Any, file_format: str) -> bytes:
+def _dump_structured(structured: StructuredDocument, file_format: str) -> bytes:
+    document = structured.document
+    yaml = structured.yaml_handler
     if file_format == "json":
         return (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode()
     from io import StringIO
@@ -173,8 +201,8 @@ def update_structured_secret(
     workspace: TemporaryWorkspace,
 ) -> bytes:
     temporary_plaintext = workspace.create_file("secret-plaintext", plaintext)
-    document, yaml = _load_structured(temporary_plaintext.read_bytes(), file_format)
-    set_secret_value(document, expression, value)
-    updated = _dump_structured(document, yaml, file_format)
+    structured = _load_structured(temporary_plaintext.read_bytes(), file_format)
+    set_secret_value(structured.document, expression, value)
+    updated = _dump_structured(structured, file_format)
     workspace.create_file("secret-updated", updated)
     return updated

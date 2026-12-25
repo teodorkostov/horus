@@ -2,11 +2,19 @@ from __future__ import annotations
 
 import os
 import subprocess  # noqa: S404 - execution is constrained to argument arrays and shell=False
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from horus.errors import ProcessError
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessEnvironment:
+    values: dict[str, str]
+    unset: set[str]
+
+    def as_mapping(self) -> dict[str, str | None]:
+        return {**self.values, **{name: None for name in self.unset}}
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,10 +25,10 @@ class ProcessResult:
 
 
 def run_command(
-    arguments: Sequence[str],
+    arguments: list[str],
     *,
     cwd: Path | None = None,
-    env: Mapping[str, str | None] | None = None,
+    env: ProcessEnvironment | None = None,
     input_data: bytes | None = None,
     timeout: float = 120,
 ) -> ProcessResult:
@@ -28,7 +36,7 @@ def run_command(
         raise ValueError("External command arguments cannot be empty")
     process_environment = os.environ.copy()
     if env is not None:
-        for name, value in env.items():
+        for name, value in env.as_mapping().items():
             if value is None:
                 process_environment.pop(name, None)
             else:
@@ -50,10 +58,10 @@ def run_command(
 
 
 def run_checked_command(
-    arguments: Sequence[str],
+    arguments: list[str],
     *,
     cwd: Path | None = None,
-    env: Mapping[str, str | None] | None = None,
+    env: ProcessEnvironment | None = None,
     input_data: bytes | None = None,
     timeout: float = 120,
 ) -> bytes:

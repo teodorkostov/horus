@@ -3,7 +3,7 @@ import sys
 import pytest
 
 from horus.errors import ProcessError
-from horus.utils.processes import run_command
+from horus.utils.processes import ProcessEnvironment, run_command
 
 
 def test_process_wrapper_passes_arguments_and_stdin() -> None:
@@ -37,7 +37,7 @@ def test_run_command_can_remove_inherited_environment(monkeypatch):
 
     monkeypatch.setenv("HORUS_TEST_SECRET", "inherited")
     monkeypatch.setattr(processes.subprocess, "run", fake_run)
-    processes.run_command(["true"], env={"HORUS_TEST_SECRET": None})
+    processes.run_command(["true"], env=ProcessEnvironment({}, {"HORUS_TEST_SECRET"}))
     assert "HORUS_TEST_SECRET" not in captured
 
 
@@ -51,3 +51,20 @@ def test_run_checked_command_reports_nonzero_exit(monkeypatch) -> None:
     )
     with pytest.raises(ProcessError, match="bad password"):
         processes.run_checked_command(["sops", "--decrypt", "file"])
+
+
+def test_process_environment_sets_and_unsets_variables(monkeypatch):
+    import os
+
+    monkeypatch.setenv("HORUS_PROCESS_KEEP", "before")
+    monkeypatch.setenv("HORUS_PROCESS_REMOVE", "before")
+    result = run_command(
+        [
+            sys.executable,
+            "-c",
+            "import os; print(os.getenv('HORUS_PROCESS_KEEP')); "
+            "print(os.getenv('HORUS_PROCESS_REMOVE'))",
+        ],
+        env=ProcessEnvironment({"HORUS_PROCESS_KEEP": "after"}, {"HORUS_PROCESS_REMOVE"}),
+    )
+    assert result.stdout.decode().splitlines() == ["after", "None"]

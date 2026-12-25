@@ -3,12 +3,11 @@ from __future__ import annotations
 import os
 import re
 import stat
-from collections.abc import Mapping
 from pathlib import Path
 
 from horus.errors import HorusError, SecurityError
 from horus.operations.temporary import TemporaryWorkspace
-from horus.utils.processes import run_checked_command
+from horus.utils.processes import ProcessEnvironment, run_checked_command
 
 
 _AGE_RECIPIENT = re.compile(r"^age1[0-9a-z]+$")
@@ -25,23 +24,23 @@ def sops_format_for_path(path: Path) -> str:
     raise HorusError(f"Unsupported structured SOPS format: {path.suffix or '(no extension)'}")
 
 
-def age_validate_recipients(recipients: tuple[str, ...] | list[str]) -> tuple[str, ...]:
-    values = tuple(dict.fromkeys(item.strip() for item in recipients if item.strip()))
+def age_validate_recipients(recipients: list[str]) -> list[str]:
+    values = list(dict.fromkeys(item.strip() for item in recipients if item.strip()))
     if not values or any(not _AGE_RECIPIENT.fullmatch(item) for item in values):
         raise HorusError("At least one valid age recipient is required")
     return values
 
 
-def sops_decrypt(path: Path, *, env: Mapping[str, str | None] | None = None) -> bytes:
+def sops_decrypt(path: Path, *, env: ProcessEnvironment | None = None) -> bytes:
     return run_checked_command(["sops", "--decrypt", str(path)], env=env)
 
 
 def sops_encrypt(
     plaintext: bytes,
     destination: Path,
-    recipients: tuple[str, ...] | list[str],
+    recipients: list[str],
     *,
-    env: Mapping[str, str | None] | None = None,
+    env: ProcessEnvironment | None = None,
 ) -> bytes:
     selected = age_validate_recipients(recipients)
     file_format = sops_format_for_path(destination)
@@ -89,11 +88,11 @@ def age_recipient_from_identity(identity: Path, project_root: Path) -> str:
 
 def age_rotate_sops_file(
     path: Path,
-    recipients: tuple[str, ...] | list[str],
+    recipients: list[str],
     workspace: TemporaryWorkspace,
     *,
-    env: Mapping[str, str | None] | None = None,
-    verification_env: Mapping[str, str | None] | None = None,
+    env: ProcessEnvironment | None = None,
+    verification_env: ProcessEnvironment | None = None,
 ) -> bytes:
     selected = age_validate_recipients(recipients)
     plaintext = sops_decrypt(path, env=env)

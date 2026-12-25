@@ -19,17 +19,17 @@ def test_scan_candidate_requires_approval_and_never_decrypts(tmp_path: Path, mon
         raise AssertionError("scan must not invoke a decryption process")
 
     monkeypatch.setattr("horus.utils.processes.run_command", forbidden)
-    diff, written = scan_project(tmp_path, workspace=workspace)
-    assert "vars/vault.yml" in diff
-    assert written is False
+    result = scan_project(tmp_path, workspace=workspace)
+    assert "vars/vault.yml" in result.diff
+    assert result.written is False
     assert not (tmp_path / "secrets" / "manifest.yaml").exists()
 
-    _, written = scan_project(
+    result = scan_project(
         tmp_path,
         approval=True,
         workspace=TemporaryWorkspace(tmp_path / "scratch", require_tmpfs=False),
     )
-    assert written is True
+    assert result.written is True
     manifest = load_manifest(tmp_path / "secrets" / "manifest.yaml")
     assert [entry.path for entry in manifest.files] == ["vars/vault.yml"]
 
@@ -51,13 +51,13 @@ def test_scan_unchanged_manifest_does_not_require_workspace(tmp_path: Path) -> N
     from horus.commands.init import initialize_project
 
     initialize_project(tmp_path)
-    diff, written = scan_project(
+    result = scan_project(
         tmp_path,
         approval=True,
         workspace=TemporaryWorkspace(tmp_path / "must-not-be-created", require_tmpfs=False),
     )
-    assert diff == "No manifest changes."
-    assert written is False
+    assert result.diff == "No manifest changes."
+    assert result.written is False
     assert not (tmp_path / "must-not-be-created").exists()
 
 
@@ -70,12 +70,12 @@ def test_scan_preserves_existing_manifest_when_not_approved(tmp_path: Path) -> N
     (tmp_path / "new-vault").write_bytes(b"$ANSIBLE_VAULT;1.1;AES256\nopaque")
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    _, written = scan_project(
+    result = scan_project(
         tmp_path,
         approval=False,
         workspace=TemporaryWorkspace(scratch, require_tmpfs=False),
     )
-    assert written is False
+    assert result.written is False
     assert manifest_path.read_bytes() == before
 
 

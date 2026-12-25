@@ -24,8 +24,11 @@ class EncryptionInfo:
     tool: str
     provider: str | None = None
     format: str | None = None
-    recipients: tuple[str, ...] = ()
+    recipients: list[str] = field(default_factory=list)
     key_reference: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "recipients", list(self.recipients))
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {"tool": self.tool}
@@ -55,7 +58,7 @@ class EncryptionInfo:
             tool=tool,
             provider=_optional_string(value, "provider"),
             format=_optional_string(value, "format"),
-            recipients=tuple(recipients),
+            recipients=list(recipients),
             key_reference=_optional_string(value, "key_reference"),
         )
 
@@ -64,11 +67,13 @@ class EncryptionInfo:
 class FileEntry:
     path: str
     encryption: EncryptionInfo
-    groups: tuple[str, ...] = ()
-    tags: tuple[str, ...] = ()
+    groups: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         validate_relative_path(self.path)
+        object.__setattr__(self, "groups", list(self.groups))
+        object.__setattr__(self, "tags", list(self.tags))
 
     def to_dict(self) -> dict[str, Any]:
         result: dict[str, Any] = {"path": self.path, "encryption": self.encryption.to_dict()}
@@ -88,18 +93,19 @@ class FileEntry:
         return cls(
             path=validate_relative_path(path),
             encryption=EncryptionInfo.from_dict(value.get("encryption")),
-            groups=_string_tuple(value.get("groups", []), "groups"),
-            tags=_string_tuple(value.get("tags", []), "tags"),
+            groups=_string_list(value.get("groups", []), "groups"),
+            tags=_string_list(value.get("tags", []), "tags"),
         )
 
 
 @dataclass(frozen=True, slots=True)
 class Manifest:
     project_id: str
-    files: tuple[FileEntry, ...] = field(default_factory=tuple)
+    files: list[FileEntry] = field(default_factory=list)
     schema_version: int = SCHEMA_VERSION
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "files", list(self.files))
         if self.schema_version != SCHEMA_VERSION:
             raise ManifestError(f"Unsupported manifest schema version: {self.schema_version}")
         paths = [entry.path for entry in self.files]
@@ -132,7 +138,7 @@ class Manifest:
             raise ManifestError("Manifest files must be a list")
         return cls(
             project_id=project["id"],
-            files=tuple(FileEntry.from_dict(item) for item in files),
+            files=[FileEntry.from_dict(item) for item in files],
             schema_version=version,
         )
 
@@ -144,7 +150,7 @@ def _optional_string(value: dict[str, Any], key: str) -> str | None:
     return item
 
 
-def _string_tuple(value: Any, name: str) -> tuple[str, ...]:
+def _string_list(value: Any, name: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ManifestError(f"{name} must be a list of strings")
-    return tuple(value)
+    return list(value)

@@ -27,5 +27,5 @@ def test_build_manifest_preserves_groups_and_project_id(tmp_path: Path) -> None:
     )
     current = build_manifest(tmp_path, previous)
     assert current.project_id == "stable-id"
-    assert current.files[0].groups == ("prod",)
-    assert current.files[0].tags == ("db",)
+    assert current.files[0].groups == ["prod"]
+    assert current.files[0].tags == ["db"]

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0
+
+- Replaced ambiguous multi-value returns with `RotationArtifact`, `ScanResult`, `EnvironmentCheck`, `ChangedFile`, and `StructuredDocument` dataclasses.
+- Added `SecretPath` and `PathSegment` for parsed jq-style secret paths.
+- Added `AnsibleVaultRotationArguments` and `ProcessEnvironment` to make subprocess inputs explicit.
+- Changed manifest collections, scan results, recipients, and prepared process arguments to lists.
+- Changed group rotation to stop and raise on the first failure instead of returning per-file status strings. Files completed before a later failure remain rotated.
+- Kept manifest serialization and dynamic YAML/JSON document content as dictionaries and lists.
+
+## 0.5.0
+
+- Added the reserved `all` group to rotate every file registered in the manifest.
+- For Ansible Vault files in `rotate group all`, re-encrypt with the currently configured password by default; `--password` and `--vault-id` remain available to change the target credential.
+- Centralized group entry selection in the CLI and pass selected manifest entries to rotation operations.
+- Moved Ansible Vault rotation option validation, prompts, and subprocess argument construction into the CLI; rotation operations now consume prepared argument lists.
+
+
 ## 0.4.3
 
 - Create missing dictionaries and arrays when setting a nested secret path.

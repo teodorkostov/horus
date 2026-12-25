@@ -38,11 +38,11 @@ def detect_encryption(path: Path, content: bytes | None = None) -> EncryptionInf
         return None
 
     age_entries = metadata.get("age", [])
-    recipients = tuple(
+    recipients = [
         entry["recipient"]
         for entry in age_entries
         if isinstance(entry, dict) and isinstance(entry.get("recipient"), str)
-    ) if isinstance(age_entries, list) else ()
+    ] if isinstance(age_entries, list) else []
 
     providers: list[str] = []
     if age_entries:

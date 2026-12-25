@@ -23,11 +23,11 @@ def _change_identity(root: Path, relative_path: str, identity_path: Path, action
             raise HorusError(
                 f"Age recipient is already registered for {relative_path}: {recipient}"
             )
-        updated_recipients = (*recipients, recipient)
+        updated_recipients = [*recipients, recipient]
     elif action == "remove":
         if recipient not in recipients:
             raise HorusError(f"Age recipient is not registered for {relative_path}: {recipient}")
-        updated_recipients = tuple(item for item in recipients if item != recipient)
+        updated_recipients = [item for item in recipients if item != recipient]
         if not updated_recipients:
             raise HorusError("Cannot remove the last age recipient from a SOPS file")
     else:
@@ -35,7 +35,7 @@ def _change_identity(root: Path, relative_path: str, identity_path: Path, action
 
     rotate_one(
         root,
-        relative_path,
+        entry,
         recipients=updated_recipients,
         new_identity=identity_path if action == "add" else None,
     )

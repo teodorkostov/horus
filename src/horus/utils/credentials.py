@@ -7,14 +7,15 @@ from pathlib import Path
 import click
 
 from horus.errors import HorusError, SecurityError
+from horus.utils.processes import ProcessEnvironment
 
 
-def age_environment(project_root: Path) -> dict[str, str]:
-    environment: dict[str, str] = {}
+def age_environment(project_root: Path) -> ProcessEnvironment:
+    values: dict[str, str] = {}
     identity = os.environ.get("SOPS_AGE_KEY")
     identity_file = os.environ.get("SOPS_AGE_KEY_FILE")
     if identity:
-        environment["SOPS_AGE_KEY"] = identity
+        values["SOPS_AGE_KEY"] = identity
     if identity_file:
         candidate = Path(identity_file).expanduser()
         project = project_root.resolve()
@@ -33,8 +34,8 @@ def age_environment(project_root: Path) -> dict[str, str]:
             raise SecurityError(
                 "Age identity file permissions must not allow group or other access"
             )
-        environment["SOPS_AGE_KEY_FILE"] = str(path)
-    return environment
+        values["SOPS_AGE_KEY_FILE"] = str(path)
+    return ProcessEnvironment(values, set())
 
 
 def _read_ansible_vault_password_file(variable: str, value: str) -> str:

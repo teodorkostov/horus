@@ -26,7 +26,7 @@ def test_rotate_one_updates_registered_file(monkeypatch, tmp_path: Path) -> None
         "replace_encrypted_file_and_manifest",
         lambda root, path, ciphertext, updated: path.write_bytes(ciphertext),
     )
-    rotation.rotate_one(tmp_path, entry.path)
+    rotation.rotate_one(tmp_path, entry)
     assert source.read_bytes() == b"rotated"
 
 
@@ -38,7 +38,7 @@ def test_rotate_one_rejects_symlinked_encrypted_file(tmp_path: Path) -> None:
     source.rename(target)
     source.symlink_to(target)
     try:
-        rotation.rotate_one(tmp_path, entry.path)
+        rotation.rotate_one(tmp_path, entry)
     except Exception as error:
         assert "must not be symlinks" in str(error)
     else:
@@ -63,7 +63,7 @@ def test_rotate_one_rejects_private_identity_with_unsafe_permissions(
     monkeypatch.setattr(rotation, "age_recipient_from_identity", reject_identity)
     try:
         rotation.rotate_one(
-            tmp_path, entry.path, recipients=("age1new",), new_identity=identity
+            tmp_path, entry, recipients=("age1new",), new_identity=identity
         )
     except SecurityError as error:
         assert "permissions" in str(error)

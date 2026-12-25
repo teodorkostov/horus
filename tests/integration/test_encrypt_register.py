@@ -76,4 +76,4 @@ def test_encrypt_register_rolls_back_if_manifest_write_fails(monkeypatch, tmp_pa
             tmp_path, "plain.yaml", "plain.sops.yaml", tool="sops", recipients=("age1abc",)
         )
     assert not (tmp_path / "plain.sops.yaml").exists()
-    assert load_manifest(tmp_path / "secrets" / "manifest.yaml").files == ()
+    assert load_manifest(tmp_path / "secrets" / "manifest.yaml").files == []
