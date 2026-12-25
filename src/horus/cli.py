@@ -33,14 +33,12 @@ def _validate_rotation_options(
     entries: list[FileEntry],
     use_password: bool,
     new_vault_id: str | None,
-    *,
-    allow_existing_password: bool,
 ) -> bool:
     has_vault_files = any(entry.encryption.tool == "ansible-vault" for entry in entries)
     if use_password and new_vault_id is not None:
         raise HorusError("Ansible Vault rotation accepts only one of --password or --vault-id")
     if has_vault_files:
-        if not allow_existing_password and not use_password and new_vault_id is None:
+        if not use_password and new_vault_id is None:
             raise HorusError(
                 "Ansible Vault rotation requires exactly one of --password or --vault-id"
             )
@@ -354,7 +352,7 @@ def rotate_file_command(
             raise HorusError(f"File is not registered in the Horus manifest: {file_path}")
         _validate_sops_rotation_options([entry], list(recipients), new_identity)
         has_vault_files = _validate_rotation_options(
-            [entry], use_password, new_vault_id, allow_existing_password=False
+            [entry], use_password, new_vault_id
         )
         with TemporaryWorkspace() as workspace:
             arguments = _ansible_vault_rotation_args(
@@ -405,7 +403,7 @@ def rotate_group_cli(
             raise HorusError(f"No manifest files belong to group: {group_name}")
         _validate_sops_rotation_options(entries, list(recipients), new_identity)
         has_vault_files = _validate_rotation_options(
-            entries, use_password, new_vault_id, allow_existing_password=is_all
+            entries, use_password, new_vault_id
         )
         click.echo("Files selected for rotation:")
         for entry in entries:

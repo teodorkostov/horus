@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- Require an explicit `--password` or `--vault-id` when rotating Ansible Vault files in any group, including the reserved `all` group.
+- When `--password` is selected, always prompt for a new password independently of the configured current password or password file.
+
 ## 0.6.0
 
 - Replaced ambiguous multi-value returns with `RotationArtifact`, `ScanResult`, `EnvironmentCheck`, `ChangedFile`, and `StructuredDocument` dataclasses.
@@ -12,7 +17,6 @@
 ## 0.5.0
 
 - Added the reserved `all` group to rotate every file registered in the manifest.
-- For Ansible Vault files in `rotate group all`, re-encrypt with the currently configured password by default; `--password` and `--vault-id` remain available to change the target credential.
 - Centralized group entry selection in the CLI and pass selected manifest entries to rotation operations.
 - Moved Ansible Vault rotation option validation, prompts, and subprocess argument construction into the CLI; rotation operations now consume prepared argument lists.
 

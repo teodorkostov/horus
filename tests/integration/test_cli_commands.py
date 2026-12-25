@@ -290,38 +290,56 @@ def test_rotate_group_ansible_vault_prompts_once_for_new_password(monkeypatch, t
     assert "new-password" in captured["password_contents"].values()
 
 
-def test_rotate_group_all_selects_entries_in_cli_and_reuses_existing_vault_password(
-    monkeypatch, tmp_path
-):
+def test_rotate_group_all_requires_new_vault_credential_choice(tmp_path):
     entries = [
-        FileEntry(
-            "production.sops.yaml",
-            EncryptionInfo("sops", "age"),
-            groups=("production",),
-        ),
-        FileEntry("ungrouped.sops.yaml", EncryptionInfo("sops", "age")),
         FileEntry("shared.vault.yml", EncryptionInfo("ansible-vault"), groups=("shared",)),
     ]
     _project(tmp_path, entries)
-    captured = {}
-    monkeypatch.setattr(cli_module, "ansible_vault_password", lambda: "configured-password")
-
-    def rotate(root, selected_entries, **options):
-        captured["entries"] = selected_entries
-        _capture_vault_arguments(captured, options)
-        return [(entry.path, "OK") for entry in selected_entries]
-
-    monkeypatch.setattr(cli_module, "rotate_group", rotate)
     result = CliRunner().invoke(
         cli, ["--root", str(tmp_path), "rotate", "group", "all"], input="y\n"
     )
 
+    assert result.exit_code != 0
+    assert "requires exactly one of --password or --vault-id" in result.output
+    assert "Rotate encryption for these files?" not in result.output
+
+
+def test_rotate_group_all_password_option_prompts_for_new_password(
+    monkeypatch, tmp_path
+):
+    entries = [
+        FileEntry("shared.vault.yml", EncryptionInfo("ansible-vault"), groups=("shared",)),
+    ]
+    _project(tmp_path, entries)
+    password_file = tmp_path / "vault-password"
+    password_file.write_text("current-password\n")
+    monkeypatch.setenv("ANSIBLE_VAULT_PASSWORD_FILE", str(password_file))
+    captured = {}
+    prompts = []
+
+    def prompt_new_password():
+        prompts.append(True)
+        return "new-password"
+
+    monkeypatch.setattr(cli_module, "prompt_new_ansible_vault_password", prompt_new_password)
+
+    def rotate(root, selected_entries, **options):
+        captured["entries"] = selected_entries
+        _capture_vault_arguments(captured, options)
+
+    monkeypatch.setattr(cli_module, "rotate_group", rotate)
+    result = CliRunner().invoke(
+        cli, ["--root", str(tmp_path), "rotate", "group", "all", "--password"],
+        input="y\n",
+    )
+
     assert result.exit_code == 0, result.output
-    assert captured["entries"] == sorted(entries, key=lambda entry: entry.path)
-    assert set(captured["password_contents"].values()) == {"configured-password"}
+    assert captured["entries"] == entries
+    assert len(prompts) == 1
+    assert "current-password" in captured["password_contents"].values()
+    assert "new-password" in captured["password_contents"].values()
     assert captured["rekey_args"][-2] == "--new-vault-password-file"
-    assert captured["rekey_args"][-1] == captured["decrypt_args"][-1]
-    assert captured["verify_args"] == captured["decrypt_args"]
+    assert captured["verify_args"] != captured["decrypt_args"]
 
 
 def test_rotate_group_filters_group_only_once_and_passes_entries_downstream(
