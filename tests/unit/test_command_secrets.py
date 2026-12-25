@@ -22,7 +22,7 @@ def _project(root: Path, entry: FileEntry) -> Path:
 def test_set_sops_secret_composes_backend_operations(monkeypatch, tmp_path: Path) -> None:
     entry = FileEntry("db.sops.yaml", EncryptionInfo("sops", "age", "yaml", ("age1abc",)))
     source = _project(tmp_path, entry)
-    decrypted = iter([b"database:\n  password: old\n", b"database:\n  password: new\n"])
+    decrypted = iter([b"database:\n  password: old\n", b"database:\n    password: new\n"])
     monkeypatch.setattr(secrets, "age_environment", lambda root: {})
     monkeypatch.setattr(secrets, "sops_decrypt", lambda path, env=None: next(decrypted))
     monkeypatch.setattr(

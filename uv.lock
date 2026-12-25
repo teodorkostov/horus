@@ -201,7 +201,7 @@ wheels = [
 
 [[package]]
 name = "horus-secrets"
-version = "0.6.1"
+version = "0.6.5"
 source = { editable = "." }
 dependencies = [
     { name = "click" },

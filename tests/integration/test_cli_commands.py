@@ -42,14 +42,31 @@ def test_doctor_cli(monkeypatch):
     assert "OK" in result.output
 
 
-def test_encrypt_cli(monkeypatch, tmp_path):
-    monkeypatch.setattr(cli_module, "encrypt_and_register", lambda *args, **kwargs: None)
+def test_encrypt_cli_passes_recipient_identity_file_paths(monkeypatch, tmp_path):
+    captured = {}
+    monkeypatch.setattr(
+        cli_module,
+        "encrypt_and_register",
+        lambda *args, **kwargs: captured.update(kwargs),
+    )
     result = CliRunner().invoke(
         cli,
-        ["--root", str(tmp_path), "encrypt", "plain.yaml", "--output", "secret.sops.yaml", "--recipient", "age1abc"],
+        [
+            "--root",
+            str(tmp_path),
+            "encrypt",
+            "plain.yaml",
+            "--output",
+            "secret.sops.yaml",
+            "--recipient",
+            "~/asdf.age",
+            "--recipient",
+            "~/second.age",
+        ],
     )
     assert result.exit_code == 0
     assert "Encrypted and registered" in result.output
+    assert captured["recipient_files"] == [Path("~/asdf.age"), Path("~/second.age")]
 
 
 def test_secret_set_cli(monkeypatch, tmp_path):

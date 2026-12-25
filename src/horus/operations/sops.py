@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import json
+import math
 import os
 import re
 import stat
 from pathlib import Path
+
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 from horus.errors import HorusError, SecurityError
 from horus.operations.temporary import TemporaryWorkspace
@@ -35,6 +40,49 @@ def sops_decrypt(path: Path, *, env: ProcessEnvironment | None = None) -> bytes:
     return run_checked_command(["sops", "--decrypt", str(path)], env=env)
 
 
+def _structured_values_match(original: object, decrypted: object) -> bool:
+    if type(original) is not type(decrypted):
+        return False
+    if isinstance(original, dict):
+        if not isinstance(decrypted, dict) or original.keys() != decrypted.keys():
+            return False
+        return all(
+            _structured_values_match(original[key], decrypted[key]) for key in original
+        )
+    if isinstance(original, list):
+        if not isinstance(decrypted, list) or len(original) != len(decrypted):
+            return False
+        return all(
+            _structured_values_match(left, right)
+            for left, right in zip(original, decrypted, strict=True)
+        )
+    if isinstance(original, float) and isinstance(decrypted, float) and math.isnan(original):
+        return math.isnan(decrypted)
+    return original == decrypted
+
+
+def sops_plaintext_matches(original: bytes, decrypted: bytes, file_format: str) -> bool:
+    """Compare SOPS data while allowing its YAML/JSON serializers to normalize formatting."""
+    if file_format == "yaml":
+        try:
+            original_value = YAML(typ="safe").load(original.decode("utf-8"))
+            decrypted_value = YAML(typ="safe").load(decrypted.decode("utf-8"))
+        except (UnicodeDecodeError, YAMLError) as error:
+            raise HorusError("Unable to verify SOPS YAML plaintext") from error
+        return _structured_values_match(original_value, decrypted_value)
+
+    if file_format == "json":
+        try:
+            original_value = json.loads(original)
+            decrypted_value = json.loads(decrypted)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise HorusError("Unable to verify SOPS JSON plaintext") from error
+        return _structured_values_match(original_value, decrypted_value)
+
+    # SOPS dotenv output is line-oriented; retain strict comparison for that format.
+    return original == decrypted
+
+
 def sops_encrypt(
     plaintext: bytes,
     destination: Path,
@@ -44,8 +92,18 @@ def sops_encrypt(
 ) -> bytes:
     selected = age_validate_recipients(recipients)
     file_format = sops_format_for_path(destination)
-    arguments = ["sops", "--encrypt", "--input-type", file_format, "--output-type", file_format]
-    arguments.extend(["--age", ",".join(selected)])
+    arguments = [
+        "sops",
+        "encrypt",
+        "--filename-override",
+        str(destination),
+        "--input-type",
+        file_format,
+        "--output-type",
+        file_format,
+        "--age",
+        ",".join(selected),
+    ]
     return run_checked_command(arguments, env=env, input_data=plaintext)
 
 
@@ -68,6 +126,13 @@ def age_create_identity(destination: Path, project_root: Path) -> str:
     except BaseException:
         target.unlink(missing_ok=True)
         raise
+
+
+def age_recipient_from_environment(project_root: Path) -> str | None:
+    identity_file = os.environ.get("SOPS_AGE_KEY_FILE")
+    if not identity_file:
+        return None
+    return age_recipient_from_identity(Path(identity_file), project_root)
 
 
 def age_recipient_from_identity(identity: Path, project_root: Path) -> str:
@@ -100,6 +165,6 @@ def age_rotate_sops_file(
     ciphertext = sops_encrypt(plaintext, path, selected, env=env)
     staged = workspace.create_file(f"sops-rotated-ciphertext{path.suffix or '.yaml'}", ciphertext)
     verified = sops_decrypt(staged, env=verification_env if verification_env is not None else env)
-    if verified != plaintext:
+    if not sops_plaintext_matches(plaintext, verified, sops_format_for_path(path)):
         raise HorusError("SOPS identity rotation verification failed")
     return ciphertext

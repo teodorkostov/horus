@@ -199,9 +199,13 @@ def doctor_command() -> None:
 )
 @click.option(
     "--recipient",
-    "recipients",
+    "recipient_files",
     multiple=True,
-    help="Age recipient; repeat for multiple recipients.",
+    type=click.Path(path_type=Path, dir_okay=False),
+    help=(
+        "Private age identity file; repeat for multiple recipients. "
+        "Defaults to SOPS_AGE_KEY_FILE when set."
+    ),
 )
 @click.pass_context
 def encrypt_command(
@@ -209,12 +213,17 @@ def encrypt_command(
     source_path: str,
     destination_path: str,
     tool: str,
-    recipients: tuple[str, ...],
+    recipient_files: tuple[Path, ...],
 ) -> None:
     try:
-        selected = age_validate_recipients(list(recipients)) if recipients else []
+        if recipient_files and tool != "sops":
+            raise HorusError("--recipient is only valid when --tool sops")
         encrypt_and_register(
-            context.obj["root"], source_path, destination_path, tool=tool, recipients=selected
+            context.obj["root"],
+            source_path,
+            destination_path,
+            tool=tool,
+            recipient_files=list(recipient_files),
         )
     except (OSError, HorusError) as error:
         raise click.ClickException(str(error)) from error

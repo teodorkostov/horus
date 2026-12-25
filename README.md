@@ -96,11 +96,15 @@ Prepare a plaintext YAML or JSON file in the project. Encrypt it to a new projec
 
 ```bash
 horus encrypt config/production.yaml \
+  --output config/production.sops.yaml
+
+# Or choose one or more identities explicitly:
+horus encrypt config/production.yaml \
   --output config/production.sops.yaml \
-  --recipient age1examplepublicrecipient
+  --recipient "$HOME/.config/horus/production.age"
 ```
 
-Horus verifies the new ciphertext by decrypting it with the identity supplied through `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY`, then registers it in the manifest. The source plaintext file is left untouched; remove it yourself when appropriate.
+When `SOPS_AGE_KEY_FILE` is set, Horus derives its public recipient from that identity automatically. Alternatively, pass one or more private age identity file paths with `--recipient`; repeat the option for multiple identities. Identity files must be outside the project and have restrictive permissions. Horus derives their public recipients with `age-keygen`, encrypts to those recipients, and verifies the staged output using the first supplied identity. Only public recipients are recorded in the manifest. Horus sends plaintext to SOPS through stdin and supplies the encrypted destination as `--filename-override`, allowing SOPS to select the matching `.sops.yaml` creation rule without writing plaintext to disk. The source plaintext file is left untouched; remove it yourself when appropriate.
 
 To create a fully encrypted Ansible Vault file, use the Ansible Vault backend. Horus prompts for the new password twice; new passwords are never read from environment variables:
 

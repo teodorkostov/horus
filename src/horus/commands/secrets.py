@@ -7,7 +7,7 @@ from horus.manifest import load_manifest
 from horus.manifest.models import FileEntry
 from horus.operations.ansible_vault import ansible_vault_decrypt, ansible_vault_encrypt
 from horus.operations.secrets import generate_secret, update_structured_secret
-from horus.operations.sops import sops_decrypt, sops_encrypt
+from horus.operations.sops import sops_decrypt, sops_encrypt, sops_plaintext_matches
 from horus.operations.temporary import TemporaryWorkspace
 from horus.operations.transactions import replace_encrypted_file_and_manifest
 from horus.utils.credentials import age_environment, ansible_vault_password
@@ -54,7 +54,9 @@ def set_secret(root: Path, relative_path: str, secret_path: str, value: str) -> 
             staged = workspace.create_file(
                 f"secret-ciphertext-check{source.suffix or '.yaml'}", ciphertext
             )
-            if sops_decrypt(staged, env=environment) != updated:
+            if not sops_plaintext_matches(
+                updated, sops_decrypt(staged, env=environment), file_format
+            ):
                 raise HorusError("SOPS secret update verification failed")
         elif entry.encryption.tool == "ansible-vault":
             password = ansible_vault_password()

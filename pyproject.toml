@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "horus-secrets"
-version = "0.6.1"
+version = "0.6.5"
 description = "Manage encrypted project files and secrets safely"
 readme = "README.md"
 requires-python = ">=3.12"

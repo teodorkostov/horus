@@ -25,7 +25,44 @@ def test_sops_encrypt_builds_age_arguments(monkeypatch: pytest.MonkeyPatch, tmp_
     assert result == b"ciphertext"
     assert captured["input_data"] == b"password: secret\n"
     arguments = captured["arguments"]
-    assert arguments[arguments.index("--age") + 1] == "age1abc,age1def"
+    assert arguments == [
+        "sops",
+        "encrypt",
+        "--filename-override",
+        str(tmp_path / "x.sops.yaml"),
+        "--input-type",
+        "yaml",
+        "--output-type",
+        "yaml",
+        "--age",
+        "age1abc,age1def",
+    ]
+
+
+def test_sops_plaintext_matches_yaml_with_normalized_indentation() -> None:
+    original = b"asdf: asdfasdf\nmore:\n  data: boom\n"
+    decrypted = b"asdf: asdfasdf\nmore:\n    data: boom\n"
+
+    assert sops.sops_plaintext_matches(original, decrypted, "yaml")
+
+
+def test_sops_plaintext_matches_rejects_changed_yaml_values() -> None:
+    original = b"asdf: asdfasdf\nmore:\n  data: boom\n"
+    decrypted = b"asdf: asdfasdf\nmore:\n    data: changed\n"
+
+    assert not sops.sops_plaintext_matches(original, decrypted, "yaml")
+
+
+def test_sops_plaintext_matches_json_with_normalized_formatting() -> None:
+    original = b'{"database":{"password":"secret"}}'
+    decrypted = b'{\n\t"database": {\n\t\t"password": "secret"\n\t}\n}'
+
+    assert sops.sops_plaintext_matches(original, decrypted, "json")
+
+
+def test_sops_plaintext_matches_keeps_dotenv_byte_comparison() -> None:
+    assert sops.sops_plaintext_matches(b"TOKEN=value\n", b"TOKEN=value\n", "dotenv")
+    assert not sops.sops_plaintext_matches(b"TOKEN=value\n", b"TOKEN=value", "dotenv")
 
 
 def test_sops_encrypt_rejects_invalid_recipient(tmp_path: Path) -> None:
@@ -124,7 +161,7 @@ def test_age_recipient_from_identity_returns_public_key(
 def test_age_rotate_sops_file_reencrypts_and_verifies(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    decrypt_calls = iter([b"password: value\n", b"password: value\n"])
+    decrypt_calls = iter([b"database:\n  password: value\n", b"database:\n    password: value\n"])
     encrypted_recipients: list[tuple[str, ...]] = []
     verification_env = ProcessEnvironment({"SOPS_AGE_KEY_FILE": "/outside/new.age"}, set())
     seen_envs: list[object] = []
@@ -163,3 +200,31 @@ def test_age_rotate_sops_file_rejects_verification_mismatch(
             sops.age_rotate_sops_file(
                 tmp_path / "config.sops.yaml", ["age1new"], workspace
             )
+
+
+def test_age_recipient_from_environment_uses_sops_key_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    identity = tmp_path / "identity.age"
+    identity.write_text("AGE-SECRET-KEY-example\n")
+    identity.chmod(0o600)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SOPS_AGE_KEY_FILE", "~/identity.age")
+    captured: list[list[str]] = []
+    monkeypatch.setattr(
+        sops,
+        "run_checked_command",
+        lambda arguments, **kwargs: captured.append(arguments) or b"age1example\n",
+    )
+
+    assert sops.age_recipient_from_environment(project) == "age1example"
+    assert captured == [["age-keygen", "-y", str(identity)]]
+
+
+def test_age_recipient_from_environment_returns_none_without_key_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("SOPS_AGE_KEY_FILE", raising=False)
+    assert sops.age_recipient_from_environment(tmp_path) is None

@@ -8,13 +8,17 @@ from horus.manifest.models import EncryptionInfo, FileEntry, Manifest
 from horus.operations.ansible_vault import ansible_vault_decrypt, ansible_vault_encrypt
 from horus.operations.atomic import atomic_write
 from horus.operations.sops import (
+    age_recipient_from_environment,
+    age_recipient_from_identity,
     age_validate_recipients,
     sops_decrypt,
     sops_encrypt,
     sops_format_for_path,
+    sops_plaintext_matches,
 )
 from horus.operations.temporary import TemporaryWorkspace
 from horus.utils.credentials import age_environment, prompt_new_ansible_vault_password
+from horus.utils.processes import ProcessEnvironment
 
 
 def encrypt_and_register(
@@ -23,7 +27,7 @@ def encrypt_and_register(
     destination_relative: str,
     *,
     tool: str,
-    recipients: list[str] | None = None,
+    recipient_files: list[Path] | None = None,
 ) -> None:
     source_candidate = root / source_relative
     if source_candidate.is_symlink():
@@ -48,13 +52,32 @@ def encrypt_and_register(
     with TemporaryWorkspace() as workspace:
         workspace.create_file("encrypt-input", plaintext)
         if tool == "sops":
-            selected = age_validate_recipients(recipients or [])
-            age_env = age_environment(root)
-            ciphertext = sops_encrypt(plaintext, destination, selected, env=age_env)
+            if recipient_files:
+                selected = age_validate_recipients(
+                    [age_recipient_from_identity(identity, root) for identity in recipient_files]
+                )
+                verification_identity = recipient_files[0].expanduser().resolve(strict=True)
+                encryption_env = ProcessEnvironment(
+                    {}, {"SOPS_AGE_KEY", "SOPS_AGE_KEY_FILE"}
+                )
+                verification_env = ProcessEnvironment(
+                    {"SOPS_AGE_KEY_FILE": str(verification_identity)}, {"SOPS_AGE_KEY"}
+                )
+            else:
+                age_env = age_environment(root)
+                recipient = age_recipient_from_environment(root)
+                selected = age_validate_recipients([recipient] if recipient else [])
+                encryption_env = age_env
+                verification_env = age_env
+            ciphertext = sops_encrypt(plaintext, destination, selected, env=encryption_env)
             staged = workspace.create_file(
                 f"new-sops-ciphertext{destination.suffix or '.yaml'}", ciphertext
             )
-            if sops_decrypt(staged, env=age_env) != plaintext:
+            if not sops_plaintext_matches(
+                plaintext,
+                sops_decrypt(staged, env=verification_env),
+                sops_format_for_path(destination),
+            ):
                 raise HorusError("SOPS encryption verification failed; output was not written")
             info = EncryptionInfo(
                 tool="sops",

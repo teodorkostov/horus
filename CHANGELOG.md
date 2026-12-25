@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.5
+
+- Change `horus encrypt --recipient` to accept private age identity file paths and derive public recipients with `age-keygen`.
+- Verify new SOPS ciphertext using the first explicitly supplied identity file.
+
+## 0.6.4
+
+- Verify SOPS YAML and JSON by comparing parsed data instead of serialized bytes, allowing SOPS formatting normalization without accepting changed values.
+- Apply the same structured verification to new-file encryption, secret updates, and age identity rotation.
+
+## 0.6.3
+
+- Use SOPS stdin encryption with `sops encrypt --filename-override` so SOPS receives the destination filename and can select the matching creation rule.
+
+## 0.6.2
+
+- Derive the default SOPS encryption recipient from `SOPS_AGE_KEY_FILE` when `--recipient` is not supplied.
+
+
 ## 0.6.1
 
 - Require an explicit `--password` or `--vault-id` when rotating Ansible Vault files in any group, including the reserved `all` group.
