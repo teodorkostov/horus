@@ -1,3 +1,12 @@
+## 0.6.9
+
+- Rename the Ansible Vault conversion command from `migrate-vault` to `migrate vault`.
+
+## 0.6.8
+
+- Add verified conversion of manifest-registered whole-file Ansible Vault files to SOPS + age.
+- Retain the Vault source by default; `--replace` removes it only after confirmation and successful verification.
+
 ## 0.6.7
 
 - Fix `identity remove` so the identity being removed is used to decrypt the existing SOPS data key during `updatekeys`. This allows removal without requiring `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY` to be configured separately.

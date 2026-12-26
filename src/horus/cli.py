@@ -9,6 +9,11 @@ from horus.commands.doctor import inspect_environment
 from horus.commands.files import encrypt_and_register
 from horus.commands.identity import add_identity, remove_identity
 from horus.commands.init import initialize_project
+from horus.commands.migration import (
+    migrate_vault_to_sops,
+    prepare_sops_recipient_configuration,
+    prepare_vault_migration,
+)
 from horus.commands.rotation import rotate_group, rotate_one
 from horus.commands.scan import scan_project
 from horus.commands.secrets import roll_secret, set_secret
@@ -19,7 +24,10 @@ from horus.operations.ansible_vault import AnsibleVaultRotationArguments
 from horus.operations.secrets import parse_secret_path
 from horus.operations.sops import age_create_identity, age_validate_recipients
 from horus.operations.temporary import TemporaryWorkspace
-from horus.utils.credentials import ansible_vault_password, prompt_new_ansible_vault_password
+from horus.utils.credentials import (
+    ansible_vault_password,
+    prompt_new_ansible_vault_password,
+)
 
 
 def _validate_secret_path(value: str) -> None:
@@ -228,6 +236,73 @@ def encrypt_command(
     except (OSError, HorusError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"Encrypted and registered: {destination_path}")
+
+
+@cli.group("migrate")
+def migrate_group() -> None:
+    """Migrate files between encryption formats."""
+
+
+@migrate_group.command("vault")
+@click.argument("file_path")
+@click.option("--output", "destination_path", help="Project-relative SOPS output path.")
+@click.option(
+    "--recipient",
+    "recipient_files",
+    multiple=True,
+    type=click.Path(path_type=Path, dir_okay=False),
+    help=(
+        "Private age identity file; repeat for multiple recipients. "
+        "Defaults to SOPS_AGE_KEY_FILE when set."
+    ),
+)
+@click.option(
+    "--replace",
+    "remove_source",
+    is_flag=True,
+    help="Ask before removing the original Ansible Vault file after verification.",
+)
+@click.pass_context
+def migrate_vault_command(
+    context: click.Context,
+    file_path: str,
+    destination_path: str | None,
+    recipient_files: tuple[Path, ...],
+    remove_source: bool,
+) -> None:
+    try:
+        plan = prepare_vault_migration(
+            context.obj["root"],
+            file_path,
+            destination_path,
+            allow_existing_destination=remove_source,
+        )
+        recipient_configuration = prepare_sops_recipient_configuration(
+            plan.project_root, list(recipient_files)
+        )
+        password = ansible_vault_password()
+
+        def confirm_source_removal() -> bool:
+            return click.confirm(
+                f"Remove the original Ansible Vault file {plan.source_relative}?",
+                default=False,
+            )
+
+        removed_source = migrate_vault_to_sops(
+            plan,
+            password,
+            recipient_configuration=recipient_configuration,
+            remove_source=remove_source,
+            confirm_source_removal=confirm_source_removal if remove_source else None,
+        )
+    except (OSError, HorusError) as error:
+        raise click.ClickException(str(error)) from error
+    if remove_source and not removed_source:
+        click.echo(
+            f"Verified SOPS output created; original Vault source retained: {file_path}"
+        )
+        return
+    click.echo(f"Migrated {file_path} to {plan.destination_relative}")
 
 
 @cli.group("secret")

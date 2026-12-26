@@ -31,6 +31,23 @@ def test_files_cli(monkeypatch, tmp_path):
     assert "db.sops.yaml" in result.output
 
 
+def test_migrate_vault_is_a_nested_command():
+    runner = CliRunner()
+
+    top_level = runner.invoke(cli, ["--help"])
+    migrate_help = runner.invoke(cli, ["migrate", "--help"])
+    vault_help = runner.invoke(cli, ["migrate", "vault", "--help"])
+
+    assert top_level.exit_code == 0
+    assert "migrate" in top_level.output
+    assert "migrate-vault" not in top_level.output
+    assert migrate_help.exit_code == 0
+    assert "vault" in migrate_help.output
+    assert vault_help.exit_code == 0
+    assert "Usage:" in vault_help.output
+    assert "--replace" in vault_help.output
+
+
 def test_doctor_cli(monkeypatch):
     monkeypatch.setattr(
         cli_module,

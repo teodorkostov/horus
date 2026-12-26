@@ -10,14 +10,14 @@ Horus is a Python package and CLI for discovering and managing encrypted files i
 - Metadata-only scanning: Horus never decrypts or requests credentials during scan.
 - Candidate manifest and diff staging under `/dev/shm`, with explicit approval before manifest replacement.
 - SOPS + age encryption of new structured files.
-- Ansible Vault encryption, decryption for internal operations, and password rekey.
+- Ansible Vault encryption, decryption for internal operations, password rekey, and verified conversion to SOPS.
 - Individual YAML/JSON secret updates and generated secret rolling.
 - SOPS age-recipient/data-key rotation by decrypting and re-encrypting with the selected recipients.
 - Manifest group rotation with per-file success/failure reporting.
 - Private age identity creation and per-file recipient management (add/remove).
 - Verified ciphertext before replacement and rollback of encrypted-file/manifest updates on failure.
 
-Not yet implemented: Vault/OpenBao Transit, Ansible Vault to SOPS conversion, Bash/Nushell autocomplete, and the complete distribution-specific installation guide.
+Not yet implemented: Vault/OpenBao Transit, Bash/Nushell autocomplete, and the complete distribution-specific installation guide.
 
 ## Requirements
 
@@ -105,6 +105,22 @@ horus encrypt config/production.yaml \
 ```
 
 When `SOPS_AGE_KEY_FILE` is set, Horus derives its public recipient from that identity automatically. Alternatively, pass one or more private age identity file paths with `--recipient`; repeat the option for multiple identities. Identity files must be outside the project and have restrictive permissions. Horus derives their public recipients with `age-keygen`, encrypts to those recipients, and verifies the staged output using the first supplied identity. Only public recipients are recorded in the manifest. Horus sends plaintext to SOPS through stdin and supplies the encrypted destination as `--filename-override`, allowing SOPS to select the matching `.sops.yaml` creation rule without writing plaintext to disk. The source plaintext file is left untouched; remove it yourself when appropriate.
+
+First ensure the Vault file is registered in `secrets/manifest.yaml` (run `horus scan --accept` if needed). To convert a manifest-registered, whole-file Ansible Vault file to SOPS + age, run:
+
+```bash
+horus migrate vault ansible/group_vars/production/vault.yml
+```
+
+By default, Horus creates the sibling `vault.sops.yml` file and retains the original Vault ciphertext. The existing Vault password is resolved using the environment-variable/password-file precedence above, or requested interactively. The SOPS recipients come from `SOPS_AGE_KEY_FILE`; alternatively, repeat `--recipient` with private age identity files. Horus decrypts the Vault source in its secure `/dev/shm` workspace, encrypts the plaintext through SOPS stdin, and verifies that the SOPS output decrypts to the same structured content before writing the new file and manifest entry. The new manifest entry inherits the source file's groups and tags.
+
+After updating and testing all consumers, use `--replace` to request removal of the old Vault file:
+
+```bash
+horus migrate vault ansible/group_vars/production/vault.yml --replace
+```
+
+Horus asks for confirmation only after the SOPS output has passed verification. If a SOPS output was created by an earlier run, `--replace` verifies that existing registered file against the Vault source instead of overwriting it. The source and manifest are updated in the same rollback-protected operation. Use `--output` to choose another project-relative `.yaml`, `.yml`, `.json`, `.env`, or `.dotenv` destination. Inline `!vault` values are not whole-file Vault files and are not converted by this command.
 
 To create a fully encrypted Ansible Vault file, use the Ansible Vault backend. Horus prompts for the new password twice; new passwords are never read from environment variables:
 
