@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -448,3 +449,70 @@ def test_rotate_group_all_with_password_passes_prepared_arguments(
     assert "old-password" in captured["password_contents"].values()
     assert "new-password" in captured["password_contents"].values()
     assert "--new-vault-password-file" in captured["rekey_args"]
+
+
+def test_complete_bash_prints_click_completion_source():
+    result = CliRunner().invoke(cli, ["complete", "bash"])
+
+    assert result.exit_code == 0
+    assert result.output.startswith("_horus_completion() {")
+    assert "_HORUS_COMPLETE=bash_complete" in result.output
+    assert "complete -o nosort -F _horus_completion horus" in result.output
+
+
+def test_complete_nu_prints_current_command_tree():
+    result = CliRunner().invoke(cli, ["complete", "nu"])
+
+    assert result.exit_code == 0
+    assert 'module horus_completions {' in result.output
+    assert 'def "nu-complete horus" [place: record]' in result.output
+    assert 'HORUS_COMPLETE_CONTEXT: $completion_context' in result.output
+    assert '_HORUS_COMPLETE: "nu_complete"' in result.output
+    assert 'export extern "horus migrate vault" [' in result.output
+    assert 'export extern "horus secret roll" [' in result.output
+    assert 'string@"nu-complete horus"' in result.output
+    assert '--replace # Ask before removing the original Ansible Vault file' in result.output
+    assert 'use horus_completions *' in result.output
+
+
+def test_click_dispatches_nushell_completion_to_registered_class():
+    result = CliRunner().invoke(
+        cli,
+        [],
+        prog_name="horus",
+        env={
+            "_HORUS_COMPLETE": "nu_complete",
+            "HORUS_COMPLETE_CONTEXT": json.dumps(
+                {"args": ["migrate"], "incomplete": ""}
+            ),
+        },
+    )
+
+    assert result.exit_code == 0
+    assert '"value": "vault"' in result.output
+
+
+def test_nushell_completion_returns_click_choice_values():
+    result = CliRunner().invoke(
+        cli,
+        [],
+        prog_name="horus",
+        env={
+            "_HORUS_COMPLETE": "nu_complete",
+            "HORUS_COMPLETE_CONTEXT": json.dumps(
+                {"args": ["encrypt", "--tool"], "incomplete": ""}
+            ),
+        },
+    )
+
+    assert result.exit_code == 0
+    assert '"value": "sops"' in result.output
+    assert '"value": "ansible-vault"' in result.output
+
+
+def test_complete_group_lists_supported_shells():
+    result = CliRunner().invoke(cli, ["complete", "--help"])
+
+    assert result.exit_code == 0
+    assert "bash" in result.output
+    assert "nu" in result.output

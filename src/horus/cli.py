@@ -5,6 +5,7 @@ from pathlib import Path
 import click
 
 from horus import __version__
+from horus.completions import bash_completion_source, nushell_completion_source
 from horus.commands.doctor import inspect_environment
 from horus.commands.files import encrypt_and_register
 from horus.commands.identity import add_identity, remove_identity
@@ -121,6 +122,23 @@ def cli(context: click.Context, project_root: Path) -> None:
     """Manage encrypted project files and secrets."""
     context.ensure_object(dict)
     context.obj["root"] = project_root.resolve()
+
+
+@cli.group("complete")
+def complete_group() -> None:
+    """Print shell completion definitions to stdout."""
+
+
+@complete_group.command("bash")
+def complete_bash_command() -> None:
+    """Print Bash completion code."""
+    click.echo(bash_completion_source(cli), nl=False)
+
+
+@complete_group.command("nu")
+def complete_nu_command() -> None:
+    """Print Nushell completion code."""
+    click.echo(nushell_completion_source(cli), nl=False)
 
 
 @cli.command("init")

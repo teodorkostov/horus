@@ -17,7 +17,7 @@ Horus is a Python package and CLI for discovering and managing encrypted files i
 - Private age identity creation and per-file recipient management (add/remove).
 - Verified ciphertext before replacement and rollback of encrypted-file/manifest updates on failure.
 
-Not yet implemented: Vault/OpenBao Transit, Bash/Nushell autocomplete, and the complete distribution-specific installation guide.
+Not yet implemented: Vault/OpenBao Transit and the complete distribution-specific installation guide.
 
 ## Requirements
 
@@ -72,6 +72,10 @@ horus files
 ```
 
 Use `--root /path/to/project` before a command to select a project directory.
+
+## Shell autocomplete
+
+Horus can print completion definitions for Bash and Nushell. For Bash, run `horus complete bash > ~/.horus-completions.bash` and add `source ~/.horus-completions.bash` to `~/.bashrc`. For Nushell, run `let autoload = $nu.user-autoload-dirs | first`, then `mkdir $autoload` and `horus complete nu | save --force ($autoload | path join horus-completions.nu)`; Nushell loads `.nu` files in its user autoload directories automatically at startup. Regenerate the file after upgrading Horus when its command structure changes.
 
 ## Create an age identity
 

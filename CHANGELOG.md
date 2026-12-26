@@ -1,3 +1,13 @@
+# Changelog
+
+## 0.7.1
+
+- Implement Nushell completions as a Click `ShellComplete` subclass registered with Click, using the live Click command tree for completions.
+
+## 0.7.0
+
+- Add `horus complete bash` and `horus complete nu` to generate shell completion definitions from the current Click command tree.
+
 ## 0.6.9
 
 - Rename the Ansible Vault conversion command from `migrate-vault` to `migrate vault`.
