@@ -13,6 +13,7 @@ from horus.operations.ansible_vault import (
 from horus.operations.sops import (
     age_recipient_from_identity,
     age_rotate_sops_file,
+    age_update_sops_recipients,
     age_validate_recipients,
 )
 from horus.operations.temporary import TemporaryWorkspace
@@ -35,6 +36,29 @@ def _project_file(root: Path, entry: FileEntry) -> Path:
     if root.resolve() not in source.parents:
         raise HorusError("Encrypted file must remain inside the project directory")
     return source
+
+
+def _updated_sops_entry(entry: FileEntry, recipients: list[str]) -> FileEntry:
+    return FileEntry(
+        path=entry.path,
+        encryption=EncryptionInfo(
+            tool="sops",
+            provider="age",
+            format=entry.encryption.format,
+            recipients=recipients,
+            key_reference=entry.encryption.key_reference,
+        ),
+        groups=entry.groups,
+        tags=entry.tags,
+    )
+
+
+def _commit_rotation_artifact(
+    root: Path, source: Path, artifact: RotationArtifact
+) -> None:
+    replace_encrypted_file_and_manifest(
+        root, source, artifact.ciphertext, artifact.updated_entry
+    )
 
 
 def _rotate_sops_file(
@@ -65,19 +89,7 @@ def _rotate_sops_file(
         env=environment,
         verification_env=verification_environment,
     )
-    updated_entry = FileEntry(
-        path=entry.path,
-        encryption=EncryptionInfo(
-            tool="sops",
-            provider="age",
-            format=entry.encryption.format,
-            recipients=selected,
-            key_reference=entry.encryption.key_reference,
-        ),
-        groups=entry.groups,
-        tags=entry.tags,
-    )
-    return RotationArtifact(ciphertext, updated_entry)
+    return RotationArtifact(ciphertext, _updated_sops_entry(entry, selected))
 
 
 def _rotate_ansible_vault_file(
@@ -119,9 +131,33 @@ def rotate_one(
             )
         else:
             raise HorusError(f"Unsupported encryption tool: {entry.encryption.tool}")
-        replace_encrypted_file_and_manifest(
-            root, source, artifact.ciphertext, artifact.updated_entry
+        _commit_rotation_artifact(root, source, artifact)
+
+
+def change_sops_identity(
+    root: Path,
+    entry: FileEntry,
+    recipients: list[str],
+    *,
+    decryption_identity: Path | None = None,
+) -> None:
+    if entry.encryption.tool != "sops" or entry.encryption.provider != "age":
+        raise HorusError("Age identities can only be changed on SOPS age files")
+    selected = age_validate_recipients(recipients)
+    source = _project_file(root, entry)
+    if decryption_identity is None:
+        environment = age_environment(root)
+    else:
+        identity_file = decryption_identity.expanduser().resolve(strict=True)
+        environment = ProcessEnvironment(
+            {"SOPS_AGE_KEY_FILE": str(identity_file)}, {"SOPS_AGE_KEY"}
         )
+    with TemporaryWorkspace() as workspace:
+        ciphertext = age_update_sops_recipients(
+            source, selected, workspace, env=environment
+        )
+        artifact = RotationArtifact(ciphertext, _updated_sops_entry(entry, selected))
+        _commit_rotation_artifact(root, source, artifact)
 
 
 def rotate_group(

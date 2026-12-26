@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from horus.commands.rotation import rotate_one
+from horus.commands.rotation import change_sops_identity
 from horus.errors import HorusError
 from horus.manifest import load_manifest
 from horus.operations.sops import age_recipient_from_identity
@@ -33,12 +33,12 @@ def _change_identity(root: Path, relative_path: str, identity_path: Path, action
     else:
         raise HorusError(f"Unsupported age identity action: {action}")
 
-    rotate_one(
-        root,
-        entry,
-        recipients=updated_recipients,
-        new_identity=identity_path if action == "add" else None,
-    )
+    if action == "remove":
+        change_sops_identity(
+            root, entry, updated_recipients, decryption_identity=identity_path
+        )
+    else:
+        change_sops_identity(root, entry, updated_recipients)
     return recipient
 
 

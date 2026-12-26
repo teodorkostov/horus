@@ -14,7 +14,6 @@ from horus.errors import HorusError, SecurityError
 from horus.operations.temporary import TemporaryWorkspace
 from horus.utils.processes import ProcessEnvironment, run_checked_command
 
-
 _AGE_RECIPIENT = re.compile(r"^age1[0-9a-z]+$")
 
 
@@ -149,6 +148,27 @@ def age_recipient_from_identity(identity: Path, project_root: Path) -> str:
         raise SecurityError("Age identity file permissions must not allow group or other access")
     recipient = run_checked_command(["age-keygen", "-y", str(target)]).decode().strip()
     return age_validate_recipients([recipient])[0]
+
+
+def age_update_sops_recipients(
+    path: Path,
+    recipients: list[str],
+    workspace: TemporaryWorkspace,
+    *,
+    env: ProcessEnvironment | None = None,
+) -> bytes:
+    """Update a SOPS file's age recipients without rotating its data key."""
+    selected = age_validate_recipients(recipients)
+    config_json = json.dumps({"creation_rules": [{"age": selected}]})
+    config_path = workspace.create_file("sops-identity-config.json", config_json.encode())
+    staged = workspace.create_file(
+        f"sops-identity-update{path.suffix or '.yaml'}", path.read_bytes()
+    )
+    run_checked_command(
+        ["sops", "--config", str(config_path), "updatekeys", "-y", str(staged)],
+        env=env,
+    )
+    return staged.read_bytes()
 
 
 def age_rotate_sops_file(

@@ -20,15 +20,17 @@ def _project(root: Path, recipients: tuple[str, ...]) -> None:
     source.write_bytes(b"old-ciphertext")
 
 
-def test_add_identity_delegates_to_shared_rotation(monkeypatch, tmp_path: Path) -> None:
+def test_add_identity_delegates_to_shared_recipient_update(monkeypatch, tmp_path: Path) -> None:
     _project(tmp_path, ("age1old",))
     identity_file = tmp_path.parent / "new.age"
     calls: dict[str, object] = {}
     monkeypatch.setattr(identity, "age_recipient_from_identity", lambda path, root: "age1new")
     monkeypatch.setattr(
         identity,
-        "rotate_one",
-        lambda root, path, **kwargs: calls.update(root=root, path=path, **kwargs),
+        "change_sops_identity",
+        lambda root, path, recipients, **kwargs: calls.update(
+            root=root, path=path, recipients=recipients, **kwargs
+        ),
     )
 
     assert identity.add_identity(tmp_path, "config.sops.yaml", identity_file) == "age1new"
@@ -36,19 +38,20 @@ def test_add_identity_delegates_to_shared_rotation(monkeypatch, tmp_path: Path) 
         "root": tmp_path,
         "path": FileEntry("config.sops.yaml", EncryptionInfo("sops", "age", "yaml", ("age1old",))),
         "recipients": ["age1old", "age1new"],
-        "new_identity": identity_file,
     }
 
 
-def test_remove_identity_delegates_to_shared_rotation(monkeypatch, tmp_path: Path) -> None:
+def test_remove_identity_delegates_to_shared_recipient_update(monkeypatch, tmp_path: Path) -> None:
     _project(tmp_path, ("age1old", "age1new"))
     identity_file = tmp_path.parent / "old.age"
     calls: dict[str, object] = {}
     monkeypatch.setattr(identity, "age_recipient_from_identity", lambda path, root: "age1old")
     monkeypatch.setattr(
         identity,
-        "rotate_one",
-        lambda root, path, **kwargs: calls.update(root=root, path=path, **kwargs),
+        "change_sops_identity",
+        lambda root, path, recipients, **kwargs: calls.update(
+            root=root, path=path, recipients=recipients, **kwargs
+        ),
     )
 
     assert identity.remove_identity(tmp_path, "config.sops.yaml", identity_file) == "age1old"
@@ -59,14 +62,16 @@ def test_remove_identity_delegates_to_shared_rotation(monkeypatch, tmp_path: Pat
             EncryptionInfo("sops", "age", "yaml", ("age1old", "age1new")),
         ),
         "recipients": ["age1new"],
-        "new_identity": None,
+        "decryption_identity": identity_file,
     }
 
 
 def test_remove_identity_rejects_last_recipient(monkeypatch, tmp_path: Path) -> None:
     _project(tmp_path, ("age1old",))
     monkeypatch.setattr(identity, "age_recipient_from_identity", lambda path, root: "age1old")
-    monkeypatch.setattr(identity, "rotate_one", lambda *args, **kwargs: pytest.fail("must not rotate"))
+    monkeypatch.setattr(
+        identity, "change_sops_identity", lambda *args, **kwargs: pytest.fail("must not update")
+    )
 
     with pytest.raises(HorusError, match="last age recipient"):
         identity.remove_identity(tmp_path, "config.sops.yaml", tmp_path.parent / "old.age")
@@ -75,7 +80,9 @@ def test_remove_identity_rejects_last_recipient(monkeypatch, tmp_path: Path) -> 
 def test_add_identity_rejects_duplicate_recipient(monkeypatch, tmp_path: Path) -> None:
     _project(tmp_path, ("age1old",))
     monkeypatch.setattr(identity, "age_recipient_from_identity", lambda path, root: "age1old")
-    monkeypatch.setattr(identity, "rotate_one", lambda *args, **kwargs: pytest.fail("must not rotate"))
+    monkeypatch.setattr(
+        identity, "change_sops_identity", lambda *args, **kwargs: pytest.fail("must not update")
+    )
 
     with pytest.raises(HorusError, match="already registered"):
         identity.add_identity(tmp_path, "config.sops.yaml", tmp_path.parent / "old.age")

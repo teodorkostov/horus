@@ -167,3 +167,63 @@ def test_rotate_one_rejects_symlinked_encrypted_file(tmp_path: Path) -> None:
     source.symlink_to(target)
     with pytest.raises(HorusError, match="must not be symlinks"):
         rotation.rotate_one(tmp_path, entry)
+
+
+def test_change_sops_identity_uses_updatekeys_and_updates_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entry = FileEntry(
+        "secrets.sops.yaml", EncryptionInfo("sops", "age", "yaml", ["age1old"])
+    )
+    source = _project(tmp_path, entry)
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(rotation, "age_environment", lambda root: {"SOPS_AGE_KEY_FILE": "/old.age"})
+
+    def fake_update(path, recipients, workspace, *, env=None):
+        captured.update(path=path, recipients=recipients, env=env)
+        return b"updated-ciphertext"
+
+    monkeypatch.setattr(rotation, "age_update_sops_recipients", fake_update)
+    rotation.change_sops_identity(tmp_path, entry, ["age1new"])
+
+    assert source.read_bytes() == b"updated-ciphertext"
+    assert captured == {
+        "path": source,
+        "recipients": ["age1new"],
+        "env": {"SOPS_AGE_KEY_FILE": "/old.age"},
+    }
+    updated = load_manifest(tmp_path / "secrets" / "manifest.yaml").files[0]
+    assert updated.encryption.recipients == ["age1new"]
+
+
+
+def test_change_sops_identity_uses_supplied_decryption_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    entry = FileEntry(
+        "secrets.sops.yaml", EncryptionInfo("sops", "age", "yaml", ["age1old"])
+    )
+    _project(tmp_path, entry)
+    identity_file = tmp_path.parent / "retained.age"
+    identity_file.write_text("AGE-SECRET-KEY-TEST")
+    identity_file.chmod(0o600)
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        rotation,
+        "age_update_sops_recipients",
+        lambda path, recipients, workspace, *, env=None: captured.update(env=env) or b"updated",
+    )
+
+    rotation.change_sops_identity(
+        tmp_path, entry, ["age1new"], decryption_identity=identity_file
+    )
+
+    environment = captured["env"]
+    assert environment.values == {"SOPS_AGE_KEY_FILE": str(identity_file.resolve())}
+    assert environment.unset == {"SOPS_AGE_KEY"}
+
+def test_change_sops_identity_rejects_non_sops_file(tmp_path: Path) -> None:
+    entry = FileEntry("vault.yml", EncryptionInfo("ansible-vault", format="opaque"))
+    _project(tmp_path, entry)
+    with pytest.raises(HorusError, match="SOPS age files"):
+        rotation.change_sops_identity(tmp_path, entry, ["age1new"])

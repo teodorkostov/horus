@@ -1,4 +1,14 @@
+## 0.6.7
+
+- Fix `identity remove` so the identity being removed is used to decrypt the existing SOPS data key during `updatekeys`. This allows removal without requiring `SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY` to be configured separately.
+
 # Changelog
+
+## 0.6.6
+
+- Use a dedicated SOPS `updatekeys` operation for identity add/remove instead of data-key rotation.
+- Share SOPS manifest-entry construction and atomic artifact replacement between identity changes and file rotation.
+
 
 ## 0.6.5
 

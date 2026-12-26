@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -228,3 +229,38 @@ def test_age_recipient_from_environment_returns_none_without_key_file(
 ) -> None:
     monkeypatch.delenv("SOPS_AGE_KEY_FILE", raising=False)
     assert sops.age_recipient_from_environment(tmp_path) is None
+
+
+def test_age_update_sops_recipients_uses_temporary_config_and_updatekeys(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = tmp_path / "config.sops.yaml"
+    source.write_bytes(b"encrypted: value\n")
+    captured: dict[str, object] = {}
+
+    def fake_run(arguments, *, env=None, **kwargs):
+        captured["arguments"] = arguments
+        captured["env"] = env
+        config_path = Path(arguments[2])
+        staged_path = Path(arguments[-1])
+        captured["config"] = json.loads(config_path.read_text())
+        assert staged_path.read_bytes() == source.read_bytes()
+        staged_path.write_bytes(b"updated ciphertext\n")
+        return b""
+
+    monkeypatch.setattr(sops, "run_checked_command", fake_run)
+    with TemporaryWorkspace(tmp_path, require_tmpfs=False) as workspace:
+        result = sops.age_update_sops_recipients(
+            source, ["age1new", "age1other"], workspace,
+            env=ProcessEnvironment({"SOPS_AGE_KEY_FILE": "/old.age"}, set()),
+        )
+
+    assert result == b"updated ciphertext\n"
+    assert captured["arguments"] == [
+        "sops", "--config", captured["arguments"][2], "updatekeys", "-y",
+        captured["arguments"][-1],
+    ]
+    assert captured["config"] == {
+        "creation_rules": [{"age": ["age1new", "age1other"]}]
+    }
+    assert captured["env"] == ProcessEnvironment({"SOPS_AGE_KEY_FILE": "/old.age"}, set())

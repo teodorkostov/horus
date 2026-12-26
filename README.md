@@ -167,7 +167,7 @@ horus identity remove config/production.sops.yaml \
   "$HOME/.config/horus/production-old.age"
 ```
 
-For removal, set `SOPS_AGE_KEY_FILE` (or `SOPS_AGE_KEY`) to an identity that will remain on the file. Horus uses `sops rotate` to update the recipient metadata and rotate the data-encryption key, verifies that the staged file can still be decrypted, then replaces the ciphertext and updates the manifest. Horus never deletes or copies user-owned identity files, and it prevents removing the last recipient.
+The configured SOPS identity (`SOPS_AGE_KEY_FILE` or `SOPS_AGE_KEY`) must be able to decrypt the existing file. Horus uses `sops updatekeys` with a temporary configuration built from the updated recipient list. This rewraps the existing data key without rotating it or rewriting the encrypted values. The staged ciphertext and manifest are then updated together. This also allows removal when the configured identity is the one being removed; SOPS uses it to access the existing data key before removing its recipient entry. Horus never deletes or copies user-owned identity files, and it prevents removing the last recipient.
 
 These commands change only the selected file. If `.sops.yaml` is your source of truth, update its matching creation rule too; a future `sops updatekeys` can otherwise restore the configured recipient set. Removing a recipient does not revoke access to older ciphertext revisions already obtained by that identity.
 
