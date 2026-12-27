@@ -530,7 +530,7 @@ def rotate_group_cli(
 
 
 def main() -> None:
-    cli()
+    cli(prog_name="horus")
 
 
 if __name__ == "__main__":

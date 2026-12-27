@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- Replace Nushell extern declarations with a single wrapped `horus` command and a command-wide Click completer.
+- Invoke Horus through the Python interpreter used to generate the completion script, supporting project-managed `uv` environments.
+
 ## 0.7.1
 
 - Implement Nushell completions as a Click `ShellComplete` subclass registered with Click, using the live Click command tree for completions.

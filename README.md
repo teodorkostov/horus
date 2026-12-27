@@ -75,7 +75,15 @@ Use `--root /path/to/project` before a command to select a project directory.
 
 ## Shell autocomplete
 
-Horus can print completion definitions for Bash and Nushell. For Bash, run `horus complete bash > ~/.horus-completions.bash` and add `source ~/.horus-completions.bash` to `~/.bashrc`. For Nushell, run `let autoload = $nu.user-autoload-dirs | first`, then `mkdir $autoload` and `horus complete nu | save --force ($autoload | path join horus-completions.nu)`; Nushell loads `.nu` files in its user autoload directories automatically at startup. Regenerate the file after upgrading Horus when its command structure changes.
+Horus can print completion definitions for Bash and Nushell. For Bash, run `horus complete bash > ~/.horus-completions.bash` and add `source ~/.horus-completions.bash` to `~/.bashrc`. Nushell completion requires Nushell 0.116.0 or newer. Generate the wrapper with the same environment in which Horus is installed, for example:
+
+```nu
+let autoload = $nu.user-autoload-dirs | first
+mkdir $autoload
+uv run horus complete nu | save --force ($autoload | path join horus-completions.nu)
+```
+
+The generated Nushell command invokes the Python interpreter that ran `horus complete nu`, so it works when Horus is installed in a project-managed `uv` environment without an alias. Remove any existing `horus` alias before loading the generated file; it defines `horus` as a wrapped Nushell command. Nushell loads `.nu` files in its user autoload directories automatically at startup. Regenerate the file after upgrading Horus or changing its Python environment.
 
 ## Create an age identity
 

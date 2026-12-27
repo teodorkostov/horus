@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -460,18 +463,20 @@ def test_complete_bash_prints_click_completion_source():
     assert "complete -o nosort -F _horus_completion horus" in result.output
 
 
-def test_complete_nu_prints_current_command_tree():
+def test_complete_nu_generates_wrapped_command_and_command_wide_completer():
     result = CliRunner().invoke(cli, ["complete", "nu"])
 
     assert result.exit_code == 0
     assert 'module horus_completions {' in result.output
-    assert 'def "nu-complete horus" [place: record]' in result.output
+    assert 'def "nu-complete horus" [token: record, place: record]' in result.output
+    assert 'args: ($command_words | drop 1)' in result.output
+    assert 'incomplete: $token.text' in result.output
     assert 'HORUS_COMPLETE_CONTEXT: $completion_context' in result.output
     assert '_HORUS_COMPLETE: "nu_complete"' in result.output
-    assert 'export extern "horus migrate vault" [' in result.output
-    assert 'export extern "horus secret roll" [' in result.output
-    assert 'string@"nu-complete horus"' in result.output
-    assert '--replace # Ask before removing the original Ansible Vault file' in result.output
+    assert '@complete "nu-complete horus"' in result.output
+    assert 'export def --wrapped horus [...args]' in result.output
+    assert f'^{json.dumps(sys.executable)} -m horus ...$args' in result.output
+    assert 'export extern' not in result.output
     assert 'use horus_completions *' in result.output
 
 
@@ -490,6 +495,29 @@ def test_click_dispatches_nushell_completion_to_registered_class():
 
     assert result.exit_code == 0
     assert '"value": "vault"' in result.output
+
+
+def test_python_module_invocation_handles_nushell_completion():
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "_HORUS_COMPLETE": "nu_complete",
+            "HORUS_COMPLETE_CONTEXT": json.dumps(
+                {"args": ["migrate"], "incomplete": ""}
+            ),
+            "PYTHONPATH": str(Path(__file__).parents[2] / "src"),
+        }
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "horus"],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert '"value": "vault"' in result.stdout
 
 
 def test_nushell_completion_returns_click_choice_values():
