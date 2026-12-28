@@ -1,53 +1,129 @@
 # Horus
 
-Horus is a Python package and CLI for discovering and managing encrypted files in existing project trees. It orchestrates SOPS, age and Ansible Vault; it does not implement cryptography. HashiCorp Vault and OpenBao Transit integration is intentionally deferred to a later milestone.
+Horus is a manager for static secrets. It scans for existing secrets files, rotates data encryption keys and rolls individual secrets.
 
-## Current implementation
-
-- Pip-installable `horus-secrets` distribution with the `horus` command and import package.
-- Versioned `secrets/manifest.yaml` and non-secret `secrets/metadata.yaml`.
-- Recursive discovery of SOPS YAML, JSON and dotenv files and fully encrypted Ansible Vault files.
-- Metadata-only scanning: Horus never decrypts or requests credentials during scan.
-- Candidate manifest and diff staging under `/dev/shm`, with explicit approval before manifest replacement.
-- SOPS + age encryption of new structured files.
-- Ansible Vault encryption, decryption for internal operations, password rekey, and verified conversion to SOPS.
-- Individual YAML/JSON secret updates and generated secret rolling.
-- SOPS age-recipient/data-key rotation by decrypting and re-encrypting with the selected recipients.
-- Manifest group rotation with per-file success/failure reporting.
-- Private age identity creation and per-file recipient management (add/remove).
-- Verified ciphertext before replacement and rollback of encrypted-file/manifest updates on failure.
-
-Not yet implemented: Vault/OpenBao Transit and the complete distribution-specific installation guide.
+Its main value is safe bulk maintenance: rotate encryption keys and roll secrets across many managed files in one operation. Horus verifies staged ciphertext before replacing an existing file, so an operation that fails leaves that file's original ciphertext intact rather than risking data loss. Horus orchestrates SOPS, age and Ansible Vault; it does not implement cryptography.
 
 ## Requirements
 
-- Python 3.12 or newer.
+- `uv` for Python installation and application management.
+- Python 3.12 or newer. `uv` can install and manage the required Python version.
 - Linux with `/dev/shm` mounted as `tmpfs` for plaintext operations.
 - SOPS and age for SOPS + age operations.
 - Ansible Core for Ansible Vault operations.
-- Vault/OpenBao is not used by this release.
 
-Horus does not bundle external encryption binaries. Check availability with:
+Horus does not bundle the external encryption tools. Check that they are available with:
 
 ```bash
 horus doctor
 ```
 
-## Install
+## Install system dependencies
 
-Install from PyPI:
+Install the command-line tools required by the operations you plan to use. The examples below cover x86-64 and ARM64 systems. The SOPS examples use version `3.13.3`; check the [latest stable SOPS release](https://github.com/getsops/sops/releases) and update `SOPS_VERSION` when installing a newer release. For distro-specific Ansible package guidance, see the [Ansible installation guide](https://docs.ansible.com/projects/ansible/latest/installation_guide/installation_distros.html).
+
+### Arch Linux
+
+Install the packages from the official repositories:
 
 ```bash
-python -m pip install --upgrade horus-secrets
+sudo pacman -Syu --needed ca-certificates curl uv age sops ansible-core
 ```
 
-For development:
+### Ubuntu
+
+Enable the Universe repository and install age and Ansible Core:
 
 ```bash
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e '.[dev]'
+sudo apt update
+sudo apt install -y ca-certificates curl software-properties-common
+sudo add-apt-repository --yes universe
+sudo apt update
+sudo apt install -y age ansible-core
+```
+
+Install the SOPS binary from its official release artifacts:
+
+```bash
+SOPS_VERSION=3.13.3
+case "$(dpkg --print-architecture)" in
+  amd64) SOPS_ARCH=amd64 ;;
+  arm64) SOPS_ARCH=arm64 ;;
+  *) echo "Unsupported architecture: $(dpkg --print-architecture)" >&2; exit 1 ;;
+esac
+curl -fL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.${SOPS_ARCH}" -o sops
+sudo install -m 0755 sops /usr/local/bin/sops
+rm sops
+```
+
+### Red Hat Enterprise Linux
+
+These instructions target RHEL 9 and 10. Ansible Core is available from AppStream. The `age` package is provided by EPEL.
+
+On RHEL, enable CodeReady Builder and install EPEL:
+
+```bash
+sudo subscription-manager repos --enable "codeready-builder-for-rhel-$(rpm -E %rhel)-$(arch)-rpms"
+sudo dnf install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm"
+sudo dnf install -y ca-certificates curl age ansible-core
+```
+
+On Rocky Linux, AlmaLinux or CentOS Stream, enable EPEL and CRB before installing the packages. Follow the distribution-specific [EPEL enablement guidance](https://docs.fedoraproject.org/en-US/epel/) where repository setup differs:
+
+```bash
+sudo dnf install -y epel-release dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install -y ca-certificates curl age ansible-core
+```
+
+Install SOPS from its official RPM release artifact:
+
+```bash
+SOPS_VERSION=3.13.3
+case "$(uname -m)" in
+  x86_64) SOPS_ARCH=x86_64 ;;
+  aarch64) SOPS_ARCH=aarch64 ;;
+  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+sudo dnf install -y "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-${SOPS_VERSION}-1.${SOPS_ARCH}.rpm"
+```
+
+### Install uv on Ubuntu and Red Hat
+
+On Arch Linux, `uv` is installed by the `pacman` command above. On Ubuntu and Red Hat systems, use the official standalone installer:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+See the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/) for alternative installation methods.
+
+## Install Horus
+
+Install Python 3.12 with `uv`, then install Horus as an isolated command-line tool:
+
+```bash
+uv python install 3.12
+uv tool install --python 3.12 horus-secrets
+```
+
+Verify the installation and the availability of the external tools:
+
+```bash
+horus doctor
+```
+
+Upgrade Horus to the latest published release with:
+
+```bash
+uv tool upgrade horus-secrets
+```
+
+For development from a source checkout, install the project and its development dependencies with:
+
+```bash
+uv sync --extra dev
 ```
 
 ## Quick start
@@ -273,12 +349,14 @@ The manifest records project-relative file paths, encryption tool, provider, for
 
 ## Development checks
 
+Run these commands from the repository root after `uv sync --extra dev`:
+
 ```bash
-PYTHONPATH=src pytest
-PYTHONPATH=src pytest --cov=horus --cov-report=term-missing
-ruff check .
-ruff format --check .
-mypy src/horus
+uv run pytest
+uv run pytest --cov=horus --cov-report=term-missing
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src/horus
 ```
 
 ## Ansible SOPS collection
