@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7.0.1
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: latest-known
+          require-checksums: true
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      - name: Install project and development dependencies
+        run: uv sync --extra dev
+
+      - name: Check package version metadata
+        run: uv run python scripts/check_release_version.py --check-current
+
+      - name: Run tests
+        run: uv run pytest --cov=horus --cov-report=term-missing
+
+      - name: Check lint
+        run: uv run ruff check .
+
+      - name: Check formatting
+        run: uv run ruff format --check .
+
+      - name: Check types
+        run: uv run mypy src/horus

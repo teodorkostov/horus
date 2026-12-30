@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add GitHub Actions CI and version-triggered release automation with PyPI Trusted Publishing.
+- Validate built distributions and package version metadata before publication.
+
+
 ## 0.7.2
 
 - Replace Nushell extern declarations with a single wrapped `horus` command and a command-wide Click completer.

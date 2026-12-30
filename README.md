@@ -359,6 +359,14 @@ uv run ruff format --check .
 uv run mypy src/horus
 ```
 
+## Automated releases
+
+GitHub Actions creates a release when the package version increases on the default branch. Before merging a release change, update `project.version` in `pyproject.toml`, keep `__version__` in `src/horus/__init__.py` in sync, and add a matching `## VERSION` section to `CHANGELOG.md`. Pull requests run tests and quality checks but do not publish packages.
+
+The release workflow builds and validates the wheel and source distribution once, creates a draft GitHub Release, publishes the same artifacts to PyPI using Trusted Publishing, and publishes the GitHub Release after the PyPI upload succeeds. No PyPI API token is stored in GitHub. Repository maintainers must configure the `pypi` GitHub environment and matching PyPI Trusted Publisher once. See [the release guide](docs/releasing.md) for setup and retry instructions.
+
+Run `uv lock` and commit the resulting `uv.lock` whenever project or development dependencies change. The workflow currently resolves the declared dependency ranges with `uv sync --extra dev`; once a lockfile is committed, the workflow can be tightened to use `uv sync --locked --extra dev`.
+
 ## Ansible SOPS collection
 
 For Ansible playbooks that use the SOPS collection, install it separately:
@@ -371,4 +379,4 @@ This collection is not a Horus runtime dependency.
 
 ## License
 
-GPLv3
+GPL-3.0-or-later
